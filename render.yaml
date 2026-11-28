@@ -1,0 +1,24 @@
+databases:
+  - name: ddd-hotel-reservation-db
+    databaseName: hotel_reservations
+    user: hotel_app
+    plan: free
+
+services:
+  - type: web
+    name: ddd-hotel-reservation-api
+    runtime: node
+    rootDir: backend
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ddd-hotel-reservation-db
+          property: connectionString
+      - key: CORS_ORIGIN
+        value: "*"

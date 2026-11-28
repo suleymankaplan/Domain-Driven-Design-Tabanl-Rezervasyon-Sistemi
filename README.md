@@ -1,0 +1,216 @@
+# Otel Odası Rezervasyon Sistemi — Domain-Driven Design (DDD) MVP
+
+Yazılım Mühendisliği dersi kapsamında **Domain-Driven Design (DDD)** prensiplerine uygun olarak geliştirilmiş, katmanlı mimariye sahip, üretim ortamına (Render + PostgreSQL & Vercel) hazır **Otel Odası Rezervasyon Sistemi (MVP)**.
+
+---
+
+## 1. Proje Özeti ve Teknoloji Yığını
+
+| Katman / Bileşen | Teknoloji |
+| :--- | :--- |
+| **Backend API** | Node.js (TypeScript), Express.js |
+| **Veritabanı** | PostgreSQL (`pg` sürücüsü + işlem içi satır kilidi `SELECT ... FOR UPDATE`), yerel geliştirme/test için otomatik In-Memory geri dönüşü |
+| **Frontend Arayüz** | React + TypeScript + Vite |
+| **Test & V&V** | Vitest + Supertest (Backend), Vitest + React Testing Library (Frontend) |
+| **Dağıtım (Deployment)** | Render Blueprint (`render.yaml` — Web Service + Managed PostgreSQL) & Vercel (`frontend/vercel.json`) |
+
+---
+
+## 2. Domain-Driven Design (DDD) Mimarisi
+
+### 2.1. Bounded Context (Sınırlı Bağlam)
+
+Sistem, **Konaklama ve Rezervasyon Bağlamı (`Reservation Bounded Context`)** etrafında modellenmiştir. Bu bağlam; odaların müsaitlik durumunu yönetmek, rezervasyon yaşam döngüsünü (`CONFIRMED` → `CANCELLED`) iş kurallarıyla korumak ve yaşam döngüsü olaylarını (`Domain Events`) bildirim alt sistemine iletmekten sorumludur.
+
+### 2.2. Ubiquitous Language (Ortak Dil)
+
+| Terim | Kod Karşılığı | Tanım |
+| :--- | :--- | :--- |
+| **Oda (Room)** | `Room` (Entity) | Benzersiz oda numarası, tipi (`STANDARD`, `DELUXE`, `SUITE`), kişi kapasitesi, gecelik ücreti ve olanaklarına sahip konaklama birimi. |
+| **Rezervasyon (Reservation)** | `Reservation` (Aggregate Root) | Bir misafirin belirli bir oda ve tarih aralığı için oluşturduğu, tüm iş kurallarının korunduğu tutarlılık sınırı. |
+| **Tarih Aralığı (Date Range)** | `DateRange` (Value Object) | Yarı açık `[checkIn, checkOut)` aralığı olarak modellenen, gece sayısını ve çakışmayı hesaplayan değişmez tarih çifti. |
+| **Para (Money)** | `Money` (Value Object) | Negatif olamayan, 2 ondalık basamağa yuvarlanan ve `TRY` para birimine sahip değişmez parasal değer. |
+| **Misafir Bilgisi (Guest Info)** | `GuestInfo` & `Email` (Value Objects) | Doğrulanmış ad-soyad, normalize edilmiş e-posta ve telefon numarasından oluşan misafir kimlik bilgisi. |
+| **Alan Olayı (Domain Event)** | `ReservationCreatedEvent`, `ReservationCancelledEvent` | Rezervasyon oluşturulduğunda veya iptal edildiğinde üretilen, e-posta bildirim simülasyonunu tetikleyen olaylar. |
+| **Alan Hatası (Domain Error)** | `DomainError` hiyerarşisi | İş kuralı ihlallerini standart hata kodu, Türkçe açıklama ve uygun HTTP durum koduyla ifade eden hata modeli. |
+
+### 2.3. 4 Katmanlı DDD Yapısı (`backend/src/`)
+
+Bağımlılıklar her zaman dış katmandan iç katmana (Domain'e) doğru yönlenir (**Dependency Inversion**):
+
+```text
+backend/src/
+├── domain/                 # %100 saf TypeScript — Express, pg veya dış kütüphane bağımlılığı YOKTUR
+│   ├── entities/           # Room (Entity), Reservation (Aggregate Root)
+│   ├── value-objects/      # DateRange, Money, Email, GuestInfo, RoomType, ReservationStatus
+│   ├── events/             # DomainEvent, ReservationCreatedEvent, ReservationCancelledEvent
+│   ├── errors/             # 12 tipli DomainError sınıfı (400 / 404 / 409)
+│   └── ports/              # IRoomRepository, IReservationRepository, INotificationRepository, INotificationService, IClock, IIdGenerator
+├── application/            # Kullanım senaryoları ve olay dağıtımı (orchestration)
+│   ├── use-cases/          # ListRooms, CreateReservation, ListReservations, GetReservation, CancelReservation, ListNotifications
+│   ├── events/             # DomainEventDispatcher & Notification Event Handlers
+│   └── dto/                # RoomDTO, ReservationDTO, NotificationDTO
+├── infrastructure/         # Teknik adaptörler (DB, e-posta simülasyonu, sistem saati)
+│   ├── persistence/
+│   │   ├── postgres/       # schema.sql, PostgresDatabase (SSL + seed), Postgres*Repository
+│   │   └── in-memory/      # InMemory*Repository (hızlı test & DATABASE_URL yokken otomatik fallback)
+│   ├── notifications/      # SimulatedEmailNotificationService (EMAIL_SIMULATION)
+│   ├── seed/               # 5 varsayılan oda (101, 102, 201, 202, 301)
+│   ├── clock/              # SystemClock
+│   └── id/                 # UuidGenerator
+├── presentation/           # HTTP REST API (Express), CORS ve merkezi hata yöneticisi
+│   ├── app.ts              # createApp(container) — Supertest ile doğrudan test edilebilir
+│   └── middleware/         # errorHandler.ts, asyncHandler.ts
+├── container.ts            # Composition Root (PostgreSQL / In-Memory bağımlılık enjeksiyonu)
+└── server.ts               # Sunucu başlatma ve graceful shutdown (SIGINT/SIGTERM)
+```
+
+---
+
+## 3. İş Kuralları (Domain Invariants) ve Hata Kodları
+
+Tüm iş kuralları öncelikli olarak **Domain** katmanındaki Value Object ve Aggregate Root içinde (ve eşzamanlı çakışma kontrolü için Repository işlem kilidiyle) zorunlu tutulur:
+
+| # | İş Kuralı | Hata Kodu | HTTP |
+| :-: | :--- | :--- | :-: |
+| 1 | Tarihler geçerli takvim tarihi (`YYYY-AA-GG`) olmalı ve çıkış tarihi giriş tarihinden en az 1 gün sonra olmalıdır. | `INVALID_DATE_RANGE` | `400` |
+| 2 | Giriş tarihi bugünden (UTC tarihi) önce olamaz. | `PAST_DATE_NOT_ALLOWED` | `400` |
+| 3 | Maksimum konaklama süresi **30 gece** ile sınırlıdır. | `MAX_STAY_EXCEEDED` | `400` |
+| 4 | Misafir adı en az 2 karakter, telefon numarası en az 10 rakam içermelidir. | `INVALID_GUEST_INFO` | `400` |
+| 5 | E-posta adresi geçerli formatta olmalıdır (otomatik kırpılır ve küçük harfe çevrilir). | `INVALID_EMAIL` | `400` |
+| 6 | Misafir sayısı en az 1 tam sayı olmalıdır. | `INVALID_GUEST_COUNT` | `400` |
+| 7 | Misafir sayısı seçilen odanın kişi kapasitesini aşamaz. | `CAPACITY_EXCEEDED` | `400` |
+| 8 | Rezervasyon yalnızca sistemde kayıtlı bir oda için oluşturulabilir. | `ROOM_NOT_FOUND` | `404` |
+| 9 | Aynı oda için tarih aralığı çakışan ikinci bir `CONFIRMED` rezervasyon oluşturulamaz. Yarı açık `[checkIn, checkOut)` mantığı sayesinde aynı gün çıkış/giriş (ör. 10–12 ve 12–14) **serbesttir** ve iptal edilen rezervasyonun tarihleri yeniden açılır. | `ROOM_NOT_AVAILABLE` | `409` |
+| 10 | Sorgulanan veya iptal edilmek istenen rezervasyon mevcut olmalıdır. | `RESERVATION_NOT_FOUND` | `404` |
+| 11 | Zaten `CANCELLED` durumundaki bir rezervasyon tekrar iptal edilemez. | `ALREADY_CANCELLED` | `409` |
+| 12 | Giriş saatine (`${checkIn}T14:00:00.000Z`) **24 saatten az** süre kaldıysa rezervasyon iptal edilemez. | `CANCELLATION_DEADLINE_PASSED` | `409` |
+
+**Otomatik Fiyatlandırma:** Toplam tutar her zaman domain içinde `geceSayısı × odanınGecelikFiyatı` (`Money`) olarak hesaplanır; istemciden fiyat alınmaz.
+
+**Domain Events ve E-posta Simülasyonu:**
+- `ReservationCreated` olayı → `ReservationCreatedNotificationHandler` → Türkçe onay e-postası simülasyonu (`EMAIL_SIMULATION`).
+- `ReservationCancelled` olayı → `ReservationCancelledNotificationHandler` → Türkçe iptal e-postası simülasyonu (`EMAIL_SIMULATION`).
+
+---
+
+## 4. REST API Sözleşmesi
+
+| Yöntem | Uç Nokta | Açıklama |
+| :--- | :--- | :--- |
+| `GET` | `/api/health` | Sunucu durumu, aktif depolama modu (`postgres` \| `memory`) ve UTC zaman damgası |
+| `GET` | `/api/rooms?checkIn=YYYY-MM-DD&checkOut=YYYY-MM-DD` | Odaları listeler; tarih aralığı verilirse her oda için `available` bilgisini hesaplar |
+| `GET` | `/api/reservations?status=CONFIRMED\|CANCELLED` | Rezervasyonları en yeniden eskiye listeler |
+| `GET` | `/api/reservations/:id` | Tekil rezervasyon detayını döner |
+| `POST` | `/api/reservations` | Yeni rezervasyon oluşturur (`201`) ve `ReservationCreated` olayını tetikler |
+| `POST` | `/api/reservations/:id/cancel` | Rezervasyonu iptal eder (`200`, opsiyonel `{ "reason": "..." }`) ve `ReservationCancelled` olayını tetikler |
+| `GET` | `/api/notifications` | Domain Event'ler tarafından oluşturulan simüle e-posta bildirim kayıtlarını listeler |
+
+Hata yanıtları tüm uç noktalarda tek biçimlidir:
+
+```json
+{
+  "error": {
+    "code": "ROOM_NOT_AVAILABLE",
+    "message": "Seçilen oda bu tarih aralığında başka bir aktif rezervasyonla çakışıyor.",
+    "details": { "roomId": "room-101" }
+  }
+}
+```
+
+### Varsayılan Odalar (Otomatik Seed)
+
+| ID | Oda No | Oda Adı | Tip | Kapasite | Gecelik Fiyat |
+| :--- | :---: | :--- | :---: | :---: | :---: |
+| `room-101` | 101 | Standart Şehir Manzaralı | `STANDARD` | 2 kişi | 1.800 TRY |
+| `room-102` | 102 | Standart Bahçe Manzaralı | `STANDARD` | 2 kişi | 1.950 TRY |
+| `room-201` | 201 | Deluxe Deniz Manzaralı | `DELUXE` | 3 kişi | 2.900 TRY |
+| `room-202` | 202 | Deluxe Teraslı | `DELUXE` | 3 kişi | 3.100 TRY |
+| `room-301` | 301 | Panoramik Kral Suit | `SUITE` | 4 kişi | 4.800 TRY |
+
+---
+
+## 5. Yerel Ortamda Çalıştırma
+
+### Ön Koşullar
+- Node.js `>= 20` ve `npm`
+
+### 1) Backend'i Başlatma
+
+```bash
+cd backend
+cp .env.example .env
+npm install
+npm run dev
+```
+
+- `DATABASE_URL` boş bırakıldığında backend otomatik olarak **In-Memory** modda 5 varsayılan oda ile başlar (`http://localhost:3001`).
+- PostgreSQL kullanmak için `.env` dosyasında `DATABASE_URL=postgres://...` tanımlamanız yeterlidir; açılışta `schema.sql` otomatik ve idempotent biçimde uygulanır ve odalar boşsa seed edilir.
+
+Üretim derlemesi ile çalıştırmak için:
+
+```bash
+cd backend
+npm run build
+npm start
+```
+
+### 2) Frontend'i Başlatma
+
+```bash
+cd frontend
+cp .env.example .env
+npm install
+npm run dev
+```
+
+Varsayılan olarak `VITE_API_URL=http://localhost:3001` adresindeki backend API'ye bağlanır.
+
+---
+
+## 6. Doğrulama ve Geçerleme (V&V) Test Paketi
+
+### Backend Testleri (`backend/tests/`)
+
+```bash
+cd backend
+npm test
+```
+
+Kapsanan test katmanları:
+- **`tests/domain/valueObjects.test.ts`**: `DateRange` (takvim doğruluğu, artık yıl, maksimum 30 gece, yarı açık aralık çakışma/bitişik gün testi, geçmiş tarih), `Money`, `Email`, `GuestInfo`, enum guard testleri.
+- **`tests/domain/reservationAggregate.test.ts`**: `Reservation.create`, otomatik fiyat hesaplama, kapasite aşımı, geçmiş tarih, 24 saat iptal sınır değeri (tam 24:00:00 izinli, 23:59:59 reddedilir), mükerrer iptal engeli, Domain Event üretimi.
+- **`tests/domain/architecturePurity.test.ts`**: `src/domain/` altında hiçbir dış kütüphane (`express`, `pg` vb.) veya dış katman importu bulunmadığını doğrulayan mimari saflık testi.
+- **`tests/application/useCasesAndEvents.test.ts`**: Kullanım senaryoları, `DomainEventDispatcher`, `SimulatedEmailNotificationService` ve deterministik `IClock` testleri.
+- **`tests/infrastructure/postgresRepositories.test.ts`**: Render SSL yapılandırması, `schema.sql` idempotent kurulum + seed, `PostgresRoomRepository`, `PostgresReservationRepository` (`BEGIN` → `SELECT ... FOR UPDATE` → çakışma kontrolü → `INSERT` → `COMMIT` / `ROLLBACK`) ve `PostgresNotificationRepository` SQL testleri.
+- **`tests/presentation/api.integration.test.ts`**: Supertest ile tüm REST API uç noktaları, 12 `DomainError` kodunun tamamı (`400`/`404`/`409`), aynı gün çıkış/giriş izni, iptal sonrası yeniden rezervasyon ve bildirim akışı uçtan uca entegrasyon testleri.
+
+### Frontend Testleri (`frontend/src/`)
+
+```bash
+cd frontend
+npm test
+```
+
+Vitest + React Testing Library ile oda/rezervasyon/bildirim görüntüleme, rezervasyon oluşturma, DDD kural ihlali hata kodlarının gösterimi, durum filtreleme ve iptal akışlarını doğrular.
+
+---
+
+## 7. Bulut Dağıtımı (Render & Vercel)
+
+### Backend + PostgreSQL — Render (`render.yaml`)
+
+Depo kökündeki [`render.yaml`](./render.yaml) Blueprint dosyası tek tıkla iki kaynak oluşturur:
+1. **`ddd-hotel-reservation-db`**: Managed PostgreSQL veritabanı (`hotel_reservations`).
+2. **`ddd-hotel-reservation-api`**: `rootDir: backend` üzerinden Node.js Web Service (`npm ci --include=dev && npm run build`, `npm start`, health check: `/api/health`).
+
+Render dağıtım adımları:
+1. Render panelinde **New → Blueprint** seçeneğinden bu GitHub deposunu bağlayın.
+2. Render, `DATABASE_URL` ortam değişkenini veritabanından otomatik enjekte eder ve SSL (`rejectUnauthorized: false`) otomatik etkinleşir.
+3. Frontend Vercel'de yayına alındıktan sonra Render ortam değişkenlerinde `CORS_ORIGIN` değerini Vercel alan adınızla (ör. `https://proje-adiniz.vercel.app`) güncelleyin.
+
+### Frontend — Vercel (`frontend/vercel.json`)
+
+1. Vercel panelinde projeyi içe aktarın ve **Root Directory** olarak `frontend` klasörünü seçin.
+2. **Environment Variables** bölümüne `VITE_API_URL` değişkenini ekleyin ve Render API adresinizi (ör. `https://ddd-hotel-reservation-api.onrender.com`) yazın.
+3. [`frontend/vercel.json`](./frontend/vercel.json) SPA fallback yönlendirmelerini otomatik olarak sağlar.
