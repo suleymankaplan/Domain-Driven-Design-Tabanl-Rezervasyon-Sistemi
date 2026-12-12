@@ -59,6 +59,8 @@ export function App() {
   const [createSuccessMessage, setCreateSuccessMessage] = useState<
     string | null
   >(null);
+  const [lastCreatedReservation, setLastCreatedReservation] =
+    useState<ReservationDTO | null>(null);
 
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [cancelError, setCancelError] = useState<DomainErrorState | null>(null);
@@ -240,14 +242,49 @@ export function App() {
     loadRooms,
   ]);
 
+  const handleCheckInChange = useCallback((value: string) => {
+    setCheckIn(value);
+    setLastCreatedReservation(null);
+    setCreateSuccessMessage(null);
+  }, []);
+
+  const handleCheckOutChange = useCallback((value: string) => {
+    setCheckOut(value);
+    setLastCreatedReservation(null);
+    setCreateSuccessMessage(null);
+  }, []);
+
+  const handleSelectRoom = useCallback(
+    (roomId: string) => {
+      if (roomId !== selectedRoomId) {
+        setLastCreatedReservation(null);
+        setCreateSuccessMessage(null);
+      }
+      setSelectedRoomId(roomId);
+    },
+    [selectedRoomId]
+  );
+
+  const handleStartNewReservation = useCallback(() => {
+    setLastCreatedReservation(null);
+    setCreateSuccessMessage(null);
+    setSubmitError(null);
+    setSelectedRoomId((prev) => {
+      const firstAvailable = rooms.find((room) => room.available);
+      return firstAvailable?.id ?? prev ?? rooms[0]?.id ?? '';
+    });
+  }, [rooms]);
+
   const handleCreateReservation = useCallback(
     async (payload: CreateReservationPayload): Promise<boolean> => {
       setIsSubmitting(true);
       setSubmitError(null);
       setCreateSuccessMessage(null);
+      setLastCreatedReservation(null);
 
       try {
         const created = await apiClient.createReservation(payload);
+        setLastCreatedReservation(created);
         setCreateSuccessMessage(
           `Rezervasyon onaylandı: Oda ${created.roomNumber} (${created.guestName}) · ${created.nights} gece · ${formatCurrency(created.totalPrice, created.currency)}`
         );
@@ -276,6 +313,9 @@ export function App() {
 
       try {
         const cancelled = await apiClient.cancelReservation(reservationId);
+        setLastCreatedReservation((prev) =>
+          prev && prev.id === cancelled.id ? null : prev
+        );
         setCancelSuccessMessage(
           `Rezervasyon iptal edildi: Oda ${cancelled.roomNumber} (${cancelled.guestName}). Oda ilgili tarihlerde yeniden müsait duruma geçti.`
         );
@@ -311,9 +351,11 @@ export function App() {
           checkIn={checkIn}
           checkOut={checkOut}
           selectedRoomId={selectedRoomId}
-          onCheckInChange={setCheckIn}
-          onCheckOutChange={setCheckOut}
-          onSelectRoom={setSelectedRoomId}
+          lastCreatedReservation={lastCreatedReservation}
+          onCheckInChange={handleCheckInChange}
+          onCheckOutChange={handleCheckOutChange}
+          onSelectRoom={handleSelectRoom}
+          onStartNewReservation={handleStartNewReservation}
           onSubmit={handleCreateReservation}
           isSubmitting={isSubmitting}
           submitError={submitError}

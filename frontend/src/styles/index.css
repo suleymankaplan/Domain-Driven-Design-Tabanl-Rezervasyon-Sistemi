@@ -508,6 +508,12 @@ pre {
   box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.12);
 }
 
+.room-card--just-booked {
+  border-color: var(--success-text);
+  background-color: var(--success-bg);
+  box-shadow: 0 0 0 3px rgba(4, 108, 78, 0.12);
+}
+
 .room-card-top {
   display: flex;
   align-items: center;
@@ -735,6 +741,20 @@ pre {
   font-weight: 600;
 }
 
+.summary-confirmed {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 0.8rem;
+  color: var(--success-text);
+  background-color: var(--success-bg);
+  border: 1px solid var(--success-border);
+  border-radius: var(--radius-sm);
+}
+
+.summary-confirmed code {
+  font-weight: 600;
+}
+
 /* Alerts & Banners */
 .domain-error-alert {
   display: flex;
@@ -852,6 +872,14 @@ pre {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.success-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 .success-check {

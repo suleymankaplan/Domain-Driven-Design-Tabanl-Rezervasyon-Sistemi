@@ -4,16 +4,22 @@ import { formatCurrency, ROOM_TYPE_LABELS } from '../utils/format';
 interface RoomCardProps {
   room: RoomDTO;
   selected: boolean;
+  justBooked?: boolean;
   onSelect: (roomId: string) => void;
 }
 
-export function RoomCard({ room, selected, onSelect }: RoomCardProps) {
+export function RoomCard({
+  room,
+  selected,
+  justBooked = false,
+  onSelect,
+}: RoomCardProps) {
   return (
     <button
       type="button"
       className={`room-card ${selected ? 'room-card--selected' : ''} ${
-        !room.available ? 'room-card--unavailable' : ''
-      }`}
+        !room.available && !justBooked ? 'room-card--unavailable' : ''
+      } ${justBooked ? 'room-card--just-booked' : ''}`}
       onClick={() => onSelect(room.id)}
       aria-pressed={selected}
       data-testid={`room-card-${room.id}`}

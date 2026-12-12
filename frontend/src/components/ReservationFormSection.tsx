@@ -1,5 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import type { CreateReservationPayload, RoomDTO } from '../types/api';
+import type {
+  CreateReservationPayload,
+  ReservationDTO,
+  RoomDTO,
+} from '../types/api';
 import {
   calculateNights,
   formatCurrency,
@@ -16,9 +20,11 @@ interface ReservationFormSectionProps {
   checkIn: string;
   checkOut: string;
   selectedRoomId: string;
+  lastCreatedReservation: ReservationDTO | null;
   onCheckInChange: (value: string) => void;
   onCheckOutChange: (value: string) => void;
   onSelectRoom: (roomId: string) => void;
+  onStartNewReservation: () => void;
   onSubmit: (payload: CreateReservationPayload) => Promise<boolean>;
   isSubmitting: boolean;
   submitError: DomainErrorState | null;
@@ -34,9 +40,11 @@ export function ReservationFormSection({
   checkIn,
   checkOut,
   selectedRoomId,
+  lastCreatedReservation,
   onCheckInChange,
   onCheckOutChange,
   onSelectRoom,
+  onStartNewReservation,
   onSubmit,
   isSubmitting,
   submitError,
@@ -56,6 +64,13 @@ export function ReservationFormSection({
   const estimatedTotal =
     selectedRoom && nights !== null ? selectedRoom.pricePerNight * nights : null;
 
+  const isJustBookedRoom =
+    lastCreatedReservation !== null &&
+    selectedRoom !== null &&
+    selectedRoom.id === lastCreatedReservation.roomId &&
+    checkIn === lastCreatedReservation.checkIn &&
+    checkOut === lastCreatedReservation.checkOut;
+
   const isCapacityWarning =
     selectedRoom !== null &&
     Number.isFinite(parsedGuestCount) &&
@@ -63,7 +78,7 @@ export function ReservationFormSection({
 
   async function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const ok = await onSubmit({
+    await onSubmit({
       roomId: selectedRoomId,
       guestName: guestName.trim(),
       guestEmail: guestEmail.trim(),
@@ -72,12 +87,14 @@ export function ReservationFormSection({
       checkOut,
       guestCount: parsedGuestCount,
     });
+  }
 
-    if (ok) {
-      setGuestName('');
-      setGuestEmail('');
-      setGuestPhone('');
-    }
+  function handleNewReservationClick() {
+    setGuestName('');
+    setGuestEmail('');
+    setGuestPhone('');
+    setGuestCountInput('2');
+    onStartNewReservation();
   }
 
   return (
@@ -173,6 +190,7 @@ export function ReservationFormSection({
                 key={room.id}
                 room={room}
                 selected={room.id === selectedRoomId}
+                justBooked={isJustBookedRoom && room.id === selectedRoomId}
                 onSelect={onSelectRoom}
               />
             ))}
@@ -311,11 +329,27 @@ export function ReservationFormSection({
                   </p>
                 )}
 
-                {!selectedRoom.available && (
-                  <p className="summary-warning">
-                    Bu oda seçilen tarihlerde dolu görünüyor (gönderimde{' '}
-                    <code>ROOM_NOT_AVAILABLE</code> beklenir).
+                {isJustBookedRoom ? (
+                  <p
+                    className="summary-confirmed"
+                    data-testid="summary-just-booked"
+                  >
+                    Bu oda için rezervasyonunuz onaylandı (
+                    <code>#{lastCreatedReservation.id.slice(0, 8)}</code>). Yeni
+                    bir rezervasyon için{' '}
+                    <strong>Yeni Rezervasyon Yap</strong> butonunu
+                    kullanabilirsiniz.
                   </p>
+                ) : (
+                  !selectedRoom.available && (
+                    <p
+                      className="summary-warning"
+                      data-testid="summary-unavailable-warning"
+                    >
+                      Bu oda seçilen tarihlerde dolu görünüyor (gönderimde{' '}
+                      <code>ROOM_NOT_AVAILABLE</code> beklenir).
+                    </p>
+                  )
                 )}
 
                 {isCapacityWarning && (
@@ -364,14 +398,24 @@ export function ReservationFormSection({
               </span>
               <span>{successMessage}</span>
             </div>
-            <button
-              type="button"
-              className="banner-dismiss"
-              onClick={onDismissSuccess}
-              aria-label="Başarı mesajını kapat"
-            >
-              ×
-            </button>
+            <div className="success-banner-actions">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleNewReservationClick}
+                data-testid="new-reservation-btn"
+              >
+                Yeni Rezervasyon Yap
+              </button>
+              <button
+                type="button"
+                className="banner-dismiss"
+                onClick={onDismissSuccess}
+                aria-label="Başarı mesajını kapat"
+              >
+                ×
+              </button>
+            </div>
           </div>
         )}
       </form>

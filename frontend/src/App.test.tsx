@@ -126,6 +126,7 @@ function createFetchMock(options: MockServerOptions = {}) {
   let rooms = INITIAL_ROOMS.map((r) => ({ ...r }));
   let reservations = INITIAL_RESERVATIONS.map((r) => ({ ...r }));
   let notifications = INITIAL_NOTIFICATIONS.map((n) => ({ ...n }));
+  let createdSeq = 0;
 
   const mockFetch = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -174,8 +175,9 @@ function createFetchMock(options: MockServerOptions = {}) {
 
         const payload = JSON.parse(String(init?.body ?? '{}'));
         const room = rooms.find((r) => r.id === payload.roomId) ?? rooms[0];
+        createdSeq += 1;
         const created: ReservationDTO = {
-          id: 'res-created-999',
+          id: `res-created-${createdSeq}`,
           roomId: room.id,
           roomNumber: room.roomNumber,
           roomName: room.name,
@@ -200,7 +202,7 @@ function createFetchMock(options: MockServerOptions = {}) {
         );
         notifications = [
           {
-            id: 'notif-created-999',
+            id: `notif-created-${createdSeq}`,
             eventName: 'ReservationCreated',
             reservationId: created.id,
             recipientEmail: created.guestEmail,
@@ -368,6 +370,18 @@ describe('Otel Odası Rezervasyon Sistemi — DDD MVP Frontend', () => {
     expect(successBanner).toHaveTextContent('Ayşe Yılmaz');
     expect(successBanner).toHaveTextContent('Oda 301');
 
+    // Misafir bilgileri aniden silinmemeli ve az önce tutulan oda için "dolu görünüyor" uyarısı gösterilmemeli
+    expect(screen.getByLabelText('Ad Soyad')).toHaveValue('Ayşe Yılmaz');
+    expect(screen.getByLabelText('E-posta')).toHaveValue('ayse@ornek.com');
+    expect(screen.getByLabelText('Telefon')).toHaveValue('+90 555 987 65 43');
+    expect(screen.getByTestId('summary-just-booked')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('summary-unavailable-warning')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Bu oda seçilen tarihlerde dolu görünüyor/i)
+    ).not.toBeInTheDocument();
+
     // Rezervasyon listesine eklendi
     const reservationsList = screen.getByTestId('reservations-list');
     await waitFor(() => {
@@ -397,6 +411,82 @@ describe('Otel Odası Rezervasyon Sistemi — DDD MVP Frontend', () => {
       guestEmail: 'ayse@ornek.com',
       guestPhone: '+90 555 987 65 43',
       guestCount: 3,
+    });
+
+    // "Yeni Rezervasyon Yap" tıklandığında form temizlenir, başarı mesajı kapanır ve müsait oda seçilir
+    await user.click(
+      screen.getByRole('button', { name: 'Yeni Rezervasyon Yap' })
+    );
+
+    expect(screen.getByLabelText('Ad Soyad')).toHaveValue('');
+    expect(screen.getByLabelText('E-posta')).toHaveValue('');
+    expect(screen.getByLabelText('Telefon')).toHaveValue('');
+    expect(
+      screen.queryByTestId('create-success-banner')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('summary-just-booked')
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('room-card-room-101')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+  });
+
+  it('rezervasyon sonrası başka bir dolu oda seçildiğinde veya tarih değiştiğinde başarı durumunu temizler ve müsaitlik uyarısını gösterir', async () => {
+    const user = userEvent.setup();
+    const mockFetch = createFetchMock();
+    vi.stubGlobal('fetch', mockFetch);
+
+    render(<App />);
+
+    const suitCard = await screen.findByTestId('room-card-room-301');
+    await user.click(suitCard);
+
+    await user.type(screen.getByLabelText('Ad Soyad'), 'Selin Koç');
+    await user.type(screen.getByLabelText('E-posta'), 'selin@ornek.com');
+    await user.type(screen.getByLabelText('Telefon'), '+90 555 777 88 99');
+
+    await user.click(
+      screen.getByRole('button', { name: 'Rezervasyon Oluştur' })
+    );
+
+    await screen.findByTestId('create-success-banner');
+    expect(
+      screen.queryByTestId('summary-unavailable-warning')
+    ).not.toBeInTheDocument();
+
+    // Başka bir dolu odayı seç (room-201) -> başarı bannerı kapanır ve dolu uyarısı görünür
+    await user.click(screen.getByTestId('room-card-room-201'));
+
+    expect(
+      screen.queryByTestId('create-success-banner')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId('summary-unavailable-warning')
+    ).toBeInTheDocument();
+
+    // Tekrar müsait odayı rezerve edip tarih değiştirince başarı durumu temizlenir
+    await user.click(screen.getByTestId('room-card-room-101'));
+    await user.click(
+      screen.getByRole('button', { name: 'Rezervasyon Oluştur' })
+    );
+    await screen.findByTestId('create-success-banner');
+    expect(screen.getByTestId('summary-just-booked')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Çıkış Tarihi'), {
+      target: { value: '2027-09-10' },
+    });
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId('create-success-banner')
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId('summary-just-booked')
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText('Müsaitlik güncelleniyor…')
+      ).not.toBeInTheDocument();
     });
   });
 
