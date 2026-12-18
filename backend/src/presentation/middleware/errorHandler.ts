@@ -29,7 +29,7 @@ export function createErrorHandler(options: { silent?: boolean } = {}) {
         error: {
           code: err.code,
           message: err.message,
-          ...(err.details ? { details: err.details } : {})
+          ...(err.details && err.code !== 'ROOM_NOT_AVAILABLE' ? { details: err.details } : {})
         }
       });
       return;

@@ -31,6 +31,19 @@ export class ApiDomainError extends Error {
   }
 }
 
+let token = '';
+export async function login(user: string, password: string) {
+  const result = await request<{token: string}>('/api/login', {
+    method: 'POST', body: JSON.stringify({ user, password })
+  });
+  token = result.token;
+}
+
+export async function logout() {
+  try { await request('/api/logout', { method: 'POST' }); }
+  finally { token = ''; }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const url = `${API_BASE_URL}${path}`;
   let response: Response;
@@ -39,6 +52,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     response = await fetch(url, {
       ...init,
       headers: {
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
         ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
         ...(init?.headers ?? {}),
       },
@@ -68,6 +82,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
   }
 
+  if (response.status === 401 && token && path !== '/api/login') {
+    token = '';
+    window.dispatchEvent(new Event('session-ended'));
+  }
   if (!response.ok) {
     const apiErr = body as ApiErrorPayload | null;
     if (apiErr && typeof apiErr === 'object' && apiErr.error) {

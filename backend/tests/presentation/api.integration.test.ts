@@ -20,11 +20,14 @@ class TestClock implements IClock {
   }
 }
 
-function setupTestServer(initialNow = '2026-11-01T10:00:00.000Z') {
+async function setupTestServer(initialNow = '2026-11-01T10:00:00.000Z') {
   const clock = new TestClock(initialNow);
   const container = createInMemoryContainer({ clock, silentLogs: true });
-  const app = createApp(container);
-  return { app, clock, container };
+  const password = 'staff-test-password';
+  const app = createApp(container, { resepsiyon: password });
+  const login = await request(app).post('/api/login').send({ user: 'resepsiyon', password });
+  const agent = request.agent(app).set('Authorization', 'Bearer ' + login.body.token);
+  return { agent, clock, container };
 }
 
 const VALID_PAYLOAD = {
@@ -39,8 +42,8 @@ const VALID_PAYLOAD = {
 
 describe('REST API Integration Tests (Supertest)', () => {
   it('GET /api/health returns storage mode and timestamp', async () => {
-    const { app } = setupTestServer('2026-11-01T10:00:00.000Z');
-    const res = await request(app).get('/api/health');
+    const { agent } = await setupTestServer('2026-11-01T10:00:00.000Z');
+    const res = await agent.get('/api/health');
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
@@ -51,8 +54,8 @@ describe('REST API Integration Tests (Supertest)', () => {
   });
 
   it('GET /api/rooms returns all 5 seeded rooms and dynamically updates availability', async () => {
-    const { app } = setupTestServer();
-    const initial = await request(app).get('/api/rooms');
+    const { agent } = await setupTestServer();
+    const initial = await agent.get('/api/rooms');
 
     expect(initial.status).toBe(200);
     expect(initial.body.data).toHaveLength(5);
@@ -68,13 +71,13 @@ describe('REST API Integration Tests (Supertest)', () => {
     );
 
     // Book room-101 for Nov 10..13
-    const booking = await request(app)
+    const booking = await agent
       .post('/api/reservations')
       .send(VALID_PAYLOAD);
     expect(booking.status).toBe(201);
 
     // Overlapping query -> room-101 unavailable
-    const overlapRooms = await request(app)
+    const overlapRooms = await agent
       .get('/api/rooms')
       .query({ checkIn: '2026-11-12', checkOut: '2026-11-14' });
     expect(overlapRooms.status).toBe(200);
@@ -84,7 +87,7 @@ describe('REST API Integration Tests (Supertest)', () => {
     ).toBe(false);
 
     // Adjacent checkout == checkIn query -> room-101 available
-    const adjacentRooms = await request(app)
+    const adjacentRooms = await agent
       .get('/api/rooms')
       .query({ checkIn: '2026-11-13', checkOut: '2026-11-15' });
     expect(adjacentRooms.status).toBe(200);
@@ -95,10 +98,10 @@ describe('REST API Integration Tests (Supertest)', () => {
   });
 
   it('full reservation lifecycle: create, retrieve, filter, cancel, re-book freed dates, and verify notifications', async () => {
-    const { app, clock } = setupTestServer('2026-11-01T10:00:00.000Z');
+    const { agent, clock } = await setupTestServer('2026-11-01T10:00:00.000Z');
 
     // 1. Create reservation
-    const createdRes = await request(app)
+    const createdRes = await agent
       .post('/api/reservations')
       .send(VALID_PAYLOAD);
 
@@ -123,12 +126,12 @@ describe('REST API Integration Tests (Supertest)', () => {
     });
 
     // 2. Get by ID
-    const getRes = await request(app).get(`/api/reservations/${created.id}`);
+    const getRes = await agent.get(`/api/reservations/${created.id}`);
     expect(getRes.status).toBe(200);
     expect(getRes.body.data.id).toBe(created.id);
 
     // 3. Adjacent checkout==checkin booking succeeds (201)
-    const adjacentRes = await request(app)
+    const adjacentRes = await agent
       .post('/api/reservations')
       .send({
         ...VALID_PAYLOAD,
@@ -141,7 +144,7 @@ describe('REST API Integration Tests (Supertest)', () => {
     expect(adjacentRes.body.data.totalPrice).toBe(3600);
 
     // 4. Overlapping booking rejected with 409 ROOM_NOT_AVAILABLE
-    const conflictRes = await request(app)
+    const conflictRes = await agent
       .post('/api/reservations')
       .send({
         ...VALID_PAYLOAD,
@@ -155,7 +158,7 @@ describe('REST API Integration Tests (Supertest)', () => {
 
     // 5. Cancel first reservation (more than 24h before checkIn)
     clock.set('2026-11-05T10:00:00.000Z');
-    const cancelRes = await request(app)
+    const cancelRes = await agent
       .post(`/api/reservations/${created.id}/cancel`)
       .send({ reason: 'Plan değişikliği' });
     expect(cancelRes.status).toBe(200);
@@ -163,14 +166,14 @@ describe('REST API Integration Tests (Supertest)', () => {
     expect(cancelRes.body.data.cancelledAt).toBe('2026-11-05T10:00:00.000Z');
 
     // 6. Filter by status
-    const confirmedList = await request(app)
+    const confirmedList = await agent
       .get('/api/reservations')
       .query({ status: 'CONFIRMED' });
     expect(confirmedList.status).toBe(200);
     expect(confirmedList.body.data).toHaveLength(1);
     expect(confirmedList.body.data[0].id).toBe(adjacentRes.body.data.id);
 
-    const cancelledList = await request(app)
+    const cancelledList = await agent
       .get('/api/reservations')
       .query({ status: 'CANCELLED' });
     expect(cancelledList.status).toBe(200);
@@ -179,7 +182,7 @@ describe('REST API Integration Tests (Supertest)', () => {
 
     // 7. Re-booking cancelled dates now succeeds!
     clock.set('2026-11-05T11:00:00.000Z');
-    const rebookRes = await request(app)
+    const rebookRes = await agent
       .post('/api/reservations')
       .send({
         ...VALID_PAYLOAD,
@@ -189,7 +192,7 @@ describe('REST API Integration Tests (Supertest)', () => {
     expect(rebookRes.status).toBe(201);
 
     // 8. Notifications recorded for all 3 creations + 1 cancellation = 4
-    const notifRes = await request(app).get('/api/notifications');
+    const notifRes = await agent.get('/api/notifications');
     expect(notifRes.status).toBe(200);
     expect(notifRes.body.data).toHaveLength(4);
     expect(notifRes.body.data[0].eventName).toBe('ReservationCreated');
@@ -199,112 +202,112 @@ describe('REST API Integration Tests (Supertest)', () => {
   });
 
   it('enforces all 12 DDD DomainError codes over HTTP with exact status codes', async () => {
-    const { app, clock } = setupTestServer('2026-11-01T10:00:00.000Z');
+    const { agent, clock } = await setupTestServer('2026-11-01T10:00:00.000Z');
 
     // 1. INVALID_DATE_RANGE (400)
-    const invalidDateRes = await request(app)
+    const invalidDateRes = await agent
       .post('/api/reservations')
       .send({ ...VALID_PAYLOAD, checkIn: '2026-11-15', checkOut: '2026-11-15' });
     expect(invalidDateRes.status).toBe(400);
     expect(invalidDateRes.body.error.code).toBe('INVALID_DATE_RANGE');
 
-    const impossibleDateRes = await request(app)
+    const impossibleDateRes = await agent
       .post('/api/reservations')
       .send({ ...VALID_PAYLOAD, checkIn: '2026-02-30', checkOut: '2026-03-02' });
     expect(impossibleDateRes.status).toBe(400);
     expect(impossibleDateRes.body.error.code).toBe('INVALID_DATE_RANGE');
 
     // 2. PAST_DATE_NOT_ALLOWED (400)
-    const pastRes = await request(app)
+    const pastRes = await agent
       .post('/api/reservations')
       .send({ ...VALID_PAYLOAD, checkIn: '2026-10-31', checkOut: '2026-11-02' });
     expect(pastRes.status).toBe(400);
     expect(pastRes.body.error.code).toBe('PAST_DATE_NOT_ALLOWED');
 
     // 3. MAX_STAY_EXCEEDED (400)
-    const maxStayRes = await request(app)
+    const maxStayRes = await agent
       .post('/api/reservations')
       .send({ ...VALID_PAYLOAD, checkIn: '2026-11-10', checkOut: '2026-12-11' }); // 31 nights
     expect(maxStayRes.status).toBe(400);
     expect(maxStayRes.body.error.code).toBe('MAX_STAY_EXCEEDED');
 
     // 4. INVALID_GUEST_INFO (400) - short name & bad phone
-    const badNameRes = await request(app)
+    const badNameRes = await agent
       .post('/api/reservations')
       .send({ ...VALID_PAYLOAD, guestName: 'A' });
     expect(badNameRes.status).toBe(400);
     expect(badNameRes.body.error.code).toBe('INVALID_GUEST_INFO');
 
-    const badPhoneRes = await request(app)
+    const badPhoneRes = await agent
       .post('/api/reservations')
       .send({ ...VALID_PAYLOAD, guestPhone: '12345' });
     expect(badPhoneRes.status).toBe(400);
     expect(badPhoneRes.body.error.code).toBe('INVALID_GUEST_INFO');
 
     // 5. INVALID_EMAIL (400)
-    const badEmailRes = await request(app)
+    const badEmailRes = await agent
       .post('/api/reservations')
       .send({ ...VALID_PAYLOAD, guestEmail: 'not-an-email' });
     expect(badEmailRes.status).toBe(400);
     expect(badEmailRes.body.error.code).toBe('INVALID_EMAIL');
 
     // 6. INVALID_GUEST_COUNT (400)
-    const badCountRes = await request(app)
+    const badCountRes = await agent
       .post('/api/reservations')
       .send({ ...VALID_PAYLOAD, guestCount: 0 });
     expect(badCountRes.status).toBe(400);
     expect(badCountRes.body.error.code).toBe('INVALID_GUEST_COUNT');
 
     // 7. CAPACITY_EXCEEDED (400)
-    const capRes = await request(app)
+    const capRes = await agent
       .post('/api/reservations')
       .send({ ...VALID_PAYLOAD, roomId: 'room-101', guestCount: 3 });
     expect(capRes.status).toBe(400);
     expect(capRes.body.error.code).toBe('CAPACITY_EXCEEDED');
 
     // 8. ROOM_NOT_FOUND (404)
-    const noRoomRes = await request(app)
+    const noRoomRes = await agent
       .post('/api/reservations')
       .send({ ...VALID_PAYLOAD, roomId: 'room-999' });
     expect(noRoomRes.status).toBe(404);
     expect(noRoomRes.body.error.code).toBe('ROOM_NOT_FOUND');
 
     // 9. RESERVATION_NOT_FOUND (404)
-    const missingGet = await request(app).get('/api/reservations/non-existent');
+    const missingGet = await agent.get('/api/reservations/non-existent');
     expect(missingGet.status).toBe(404);
     expect(missingGet.body.error.code).toBe('RESERVATION_NOT_FOUND');
 
-    const missingCancel = await request(app).post(
+    const missingCancel = await agent.post(
       '/api/reservations/non-existent/cancel'
     );
     expect(missingCancel.status).toBe(404);
     expect(missingCancel.body.error.code).toBe('RESERVATION_NOT_FOUND');
 
     // Create two valid reservations to test ALREADY_CANCELLED & CANCELLATION_DEADLINE_PASSED
-    const resA = await request(app)
+    const resA = await agent
       .post('/api/reservations')
       .send({ ...VALID_PAYLOAD, roomId: 'room-101' });
     expect(resA.status).toBe(201);
 
-    const resB = await request(app)
+    const resB = await agent
       .post('/api/reservations')
       .send({ ...VALID_PAYLOAD, roomId: 'room-102' });
     expect(resB.status).toBe(201);
 
     // 10. ROOM_NOT_AVAILABLE (409)
-    const overlapRes = await request(app)
+    const overlapRes = await agent
       .post('/api/reservations')
       .send({ ...VALID_PAYLOAD, roomId: 'room-101' });
     expect(overlapRes.status).toBe(409);
     expect(overlapRes.body.error.code).toBe('ROOM_NOT_AVAILABLE');
 
     // 11. ALREADY_CANCELLED (409)
-    const firstCancel = await request(app).post(
+    const firstCancel = await agent.post(
       `/api/reservations/${resA.body.data.id}/cancel`
     );
     expect(firstCancel.status).toBe(200);
 
-    const secondCancel = await request(app).post(
+    const secondCancel = await agent.post(
       `/api/reservations/${resA.body.data.id}/cancel`
     );
     expect(secondCancel.status).toBe(409);
@@ -312,7 +315,7 @@ describe('REST API Integration Tests (Supertest)', () => {
 
     // 12. CANCELLATION_DEADLINE_PASSED (409) — advance clock to 23h59m before 2026-11-10T14:00:00Z
     clock.set('2026-11-09T14:01:00.000Z');
-    const lateCancel = await request(app).post(
+    const lateCancel = await agent.post(
       `/api/reservations/${resB.body.data.id}/cancel`
     );
     expect(lateCancel.status).toBe(409);
@@ -320,23 +323,51 @@ describe('REST API Integration Tests (Supertest)', () => {
   });
 
   it('handles malformed JSON, invalid status filter, and unknown routes cleanly', async () => {
-    const { app } = setupTestServer();
+    const { agent } = await setupTestServer();
 
-    const invalidStatus = await request(app)
+    const invalidStatus = await agent
       .get('/api/reservations')
       .query({ status: 'UNKNOWN' });
     expect(invalidStatus.status).toBe(400);
     expect(invalidStatus.body.error.code).toBe('INVALID_RESERVATION_STATUS');
 
-    const badJson = await request(app)
+    const badJson = await agent
       .post('/api/reservations')
       .set('Content-Type', 'application/json')
       .send('{bad json');
     expect(badJson.status).toBe(400);
     expect(badJson.body.error.code).toBe('INVALID_JSON');
 
-    const notFound = await request(app).get('/api/unknown-route');
+    const notFound = await agent.get('/api/unknown-route');
     expect(notFound.status).toBe(404);
     expect(notFound.body.error.code).toBe('NOT_FOUND');
   });
+});
+
+it('isolates guest records, notifications and cancellation while allowing reception access', async () => {
+  const keys = { misafir1: 'test-first-guest-key', misafir2: 'test-second-guest-key', resepsiyon: 'staff-test-password' };
+  const app = createApp(createInMemoryContainer({ clock: new TestClock('2026-11-01T10:00:00Z') }), keys);
+  async function login(user: keyof typeof keys) {
+    const result = await request(app).post('/api/login').send({ user, password: keys[user] }).expect(200);
+    return request.agent(app).set('Authorization', 'Bearer ' + result.body.token);
+  }
+  await request(app).get('/api/reservations').expect(401);
+  await request(app).post('/api/login').send({ user: 'resepsiyon', password: keys.misafir1 }).expect(401);
+  const a = await login('misafir1');
+  const b = await login('misafir2');
+  const staff = await login('resepsiyon');
+  const created = await a.post('/api/reservations').send({ ...VALID_PAYLOAD, ownerId: 'misafir2' }).expect(201);
+  const url = '/api/reservations/' + created.body.data.id;
+  await a.get(url).expect(200);
+  await staff.get(url).expect(200);
+  await b.get(url).expect(404);
+  await b.post(url + '/cancel').send({ role: 'STAFF' }).expect(404);
+  for (const path of ['/api/reservations', '/api/notifications']) {
+    expect((await b.get(path).expect(200)).body.data).toEqual([]);
+    expect((await a.get(path).expect(200)).body.data).toHaveLength(1);
+    expect((await staff.get(path).expect(200)).body.data).toHaveLength(1);
+  }
+  await a.post(url + '/cancel').expect(200);
+  await a.post('/api/logout').expect(204);
+  await a.get(url).expect(401);
 });

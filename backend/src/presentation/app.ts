@@ -1,3 +1,4 @@
+import { installAccess, Keys } from './access';
 import cors, { CorsOptions } from 'cors';
 import express, { Express, Request, Response } from 'express';
 import { AppContainer } from '../container';
@@ -28,7 +29,11 @@ function parseGuestCount(raw: unknown): number {
   return Number.NaN;
 }
 
-export function createApp(container: AppContainer): Express {
+export function createApp(container: AppContainer, keys: Keys = {
+  misafir1: process.env.GUEST_ONE_KEY,
+  misafir2: process.env.GUEST_TWO_KEY,
+  resepsiyon: process.env.STAFF_KEY
+}): Express {
   const app = express();
 
   app.use(
@@ -37,6 +42,7 @@ export function createApp(container: AppContainer): Express {
     })
   );
   app.use(express.json());
+  installAccess(app, container, keys);
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.status(200).json({
@@ -69,7 +75,7 @@ export function createApp(container: AppContainer): Express {
         typeof req.query.status === 'string' ? req.query.status : undefined;
 
       const reservations = await container.useCases.listReservations.execute({
-        status
+        status, ownerId: res.locals.ownerId
       });
       res.status(200).json({ data: reservations });
     })
@@ -90,6 +96,7 @@ export function createApp(container: AppContainer): Express {
     asyncHandler(async (req: Request, res: Response) => {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const reservation = await container.useCases.createReservation.execute({
+        ownerId: res.locals.user,
         roomId: typeof body.roomId === 'string' ? body.roomId : '',
         guestName: typeof body.guestName === 'string' ? body.guestName : '',
         guestEmail: typeof body.guestEmail === 'string' ? body.guestEmail : '',
@@ -123,7 +130,14 @@ export function createApp(container: AppContainer): Express {
     asyncHandler(async (_req: Request, res: Response) => {
       const notifications =
         await container.useCases.listNotifications.execute();
-      res.status(200).json({ data: notifications });
+      const ownerId = res.locals.ownerId;
+      if (!ownerId) {
+        res.json({ data: notifications });
+        return;
+      }
+      const owned = await container.useCases.listReservations.execute({ ownerId });
+      const ids = new Set(owned.map(r => r.id));
+      res.json({ data: notifications.filter(n => ids.has(n.reservationId)) });
     })
   );
 
