@@ -1,5 +1,34 @@
 export type RoomType = 'STANDARD' | 'DELUXE' | 'SUITE';
 
+export type DemandLevel = 'LOW' | 'NORMAL' | 'HIGH' | 'PEAK';
+
+export interface DemandLevelMeta {
+  level: DemandLevel;
+  label: string;
+  adjustmentPercent: number;
+}
+
+export interface PricingFactor {
+  code:
+    | 'OCCUPANCY'
+    | 'WEEKEND'
+    | 'HIGH_SEASON'
+    | 'LAST_MINUTE'
+    | 'EARLY_BIRD'
+    | 'DEMAND_LEVEL';
+  label: string;
+  percent: number;
+}
+
+export interface RoomPricingDTO {
+  multiplier: number;
+  totalPrice: number;
+  baseTotalPrice: number;
+  occupancyRate: number;
+  demandLevel: DemandLevel;
+  factors: PricingFactor[];
+}
+
 export type ReservationStatus = 'CONFIRMED' | 'CANCELLED';
 
 export type ReservationFilter = 'ALL' | ReservationStatus;
@@ -33,9 +62,11 @@ export interface RoomDTO {
   type: RoomType;
   capacity: number;
   pricePerNight: number;
+  basePricePerNight?: number;
   currency: 'TRY';
   amenities: string[];
   available: boolean;
+  pricing?: RoomPricingDTO;
 }
 
 export interface ReservationDTO {

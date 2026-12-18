@@ -8,6 +8,8 @@ import { ReservationFormSection } from './components/ReservationFormSection';
 import { ReservationListSection } from './components/ReservationListSection';
 import type {
   CreateReservationPayload,
+  DemandLevel,
+  DemandLevelMeta,
   HealthResponse,
   NotificationDTO,
   ReservationDTO,
@@ -30,13 +32,19 @@ function toDomainError(error: unknown, fallbackMessage: string): DomainErrorStat
   };
 }
 
-export function App() {
+export interface AppProps {
+  isStaff?: boolean;
+}
+
+export function App({ isStaff = false }: AppProps) {
   const defaultDates = useMemo(() => getDefaultDateRange(), []);
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthStatus, setHealthStatus] = useState<
     'loading' | 'online' | 'offline'
   >('loading');
+  const [demand, setDemand] = useState<DemandLevelMeta | null>(null);
+  const [demandUpdating, setDemandUpdating] = useState(false);
 
   const [checkIn, setCheckIn] = useState(defaultDates.checkIn);
   const [checkOut, setCheckOut] = useState(defaultDates.checkOut);
@@ -78,6 +86,15 @@ export function App() {
     } catch {
       setHealth(null);
       setHealthStatus('offline');
+    }
+  }, []);
+
+  const loadDemandLevel = useCallback(async () => {
+    try {
+      const data = await apiClient.getDemandLevel();
+      setDemand(data);
+    } catch {
+      /* optional endpoint in isolated UI mocks */
     }
   }, []);
 
@@ -153,11 +170,12 @@ export function App() {
     }
   }, []);
 
-  // İlk yüklemede health ve bildirimleri çek
+  // İlk yüklemede health, talep seviyesi ve bildirimleri çek
   useEffect(() => {
     void loadHealth();
+    void loadDemandLevel();
     void loadNotifications();
-  }, [loadHealth, loadNotifications]);
+  }, [loadHealth, loadDemandLevel, loadNotifications]);
 
   // Tarih aralığı değiştikçe oda müsaitliğini güncelle
   useEffect(() => {
@@ -227,6 +245,7 @@ export function App() {
     setIsRefreshingAll(true);
     await Promise.all([
       loadHealth(),
+      loadDemandLevel(),
       loadRooms(checkIn, checkOut),
       loadReservations(activeFilter),
       loadNotifications(),
@@ -236,11 +255,28 @@ export function App() {
     activeFilter,
     checkIn,
     checkOut,
+    loadDemandLevel,
     loadHealth,
     loadNotifications,
     loadReservations,
     loadRooms,
   ]);
+
+  const handleDemandChange = useCallback(
+    async (level: DemandLevel) => {
+      setDemandUpdating(true);
+      try {
+        const updated = await apiClient.setDemandLevel(level);
+        setDemand(updated);
+        await loadRooms(checkIn, checkOut);
+      } catch {
+        /* ignore if unauthorized or network failure */
+      } finally {
+        setDemandUpdating(false);
+      }
+    },
+    [checkIn, checkOut, loadRooms]
+  );
 
   const handleCheckInChange = useCallback((value: string) => {
     setCheckIn(value);
@@ -352,6 +388,10 @@ export function App() {
           checkOut={checkOut}
           selectedRoomId={selectedRoomId}
           lastCreatedReservation={lastCreatedReservation}
+          isStaff={isStaff}
+          demand={demand}
+          demandUpdating={demandUpdating}
+          onDemandChange={handleDemandChange}
           onCheckInChange={handleCheckInChange}
           onCheckOutChange={handleCheckOutChange}
           onSelectRoom={handleSelectRoom}

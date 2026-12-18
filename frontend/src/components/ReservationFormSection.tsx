@@ -2,6 +2,8 @@ import { Assistant } from './Assistant';
 import { useState, type FormEvent } from 'react';
 import type {
   CreateReservationPayload,
+  DemandLevel,
+  DemandLevelMeta,
   ReservationDTO,
   RoomDTO,
 } from '../types/api';
@@ -22,6 +24,10 @@ interface ReservationFormSectionProps {
   checkOut: string;
   selectedRoomId: string;
   lastCreatedReservation: ReservationDTO | null;
+  isStaff?: boolean;
+  demand?: DemandLevelMeta | null;
+  demandUpdating?: boolean;
+  onDemandChange?: (level: DemandLevel) => void;
   onCheckInChange: (value: string) => void;
   onCheckOutChange: (value: string) => void;
   onSelectRoom: (roomId: string) => void;
@@ -34,6 +40,16 @@ interface ReservationFormSectionProps {
   onDismissSuccess: () => void;
 }
 
+const DEMAND_OPTIONS: ReadonlyArray<{
+  level: DemandLevel;
+  shortLabel: string;
+}> = [
+  { level: 'LOW', shortLabel: 'Düşük (-%10)' },
+  { level: 'NORMAL', shortLabel: 'Normal' },
+  { level: 'HIGH', shortLabel: 'Yüksek (+%20)' },
+  { level: 'PEAK', shortLabel: 'Zirve (+%40)' },
+];
+
 export function ReservationFormSection({
   rooms,
   roomsLoading,
@@ -42,6 +58,10 @@ export function ReservationFormSection({
   checkOut,
   selectedRoomId,
   lastCreatedReservation,
+  isStaff = false,
+  demand = null,
+  demandUpdating = false,
+  onDemandChange,
   onCheckInChange,
   onCheckOutChange,
   onSelectRoom,
@@ -63,7 +83,15 @@ export function ReservationFormSection({
   const parsedGuestCount =
     guestCountInput.trim() === '' ? 0 : Number(guestCountInput);
   const estimatedTotal =
-    selectedRoom && nights !== null ? selectedRoom.pricePerNight * nights : null;
+    selectedRoom && nights !== null
+      ? selectedRoom.pricing?.totalPrice ?? selectedRoom.pricePerNight * nights
+      : null;
+  const activePricing = rooms.find((room) => room.pricing)?.pricing ?? null;
+  const occupancyPercent = activePricing
+    ? Math.round(activePricing.occupancyRate * 100)
+    : null;
+  const currentDemandLevel: DemandLevel =
+    demand?.level ?? activePricing?.demandLevel ?? 'NORMAL';
 
   const isJustBookedRoom =
     lastCreatedReservation !== null &&
@@ -172,6 +200,60 @@ export function ReservationFormSection({
       {availabilityNotice && (
         <div className="info-banner" role="note">
           {availabilityNotice}
+        </div>
+      )}
+
+      {(activePricing || demand || isStaff) && (
+        <div className="pricing-bar" aria-label="Dinamik fiyatlandırma durumu">
+          <div className="pricing-bar-info">
+            <span className="pricing-bar-title">Dinamik Fiyatlandırma</span>
+            <div className="pricing-bar-metrics">
+              {occupancyPercent !== null && (
+                <span className="pricing-metric-pill">
+                  Doluluk: <strong>%{occupancyPercent}</strong>
+                </span>
+              )}
+              <span className="pricing-metric-pill">
+                Talep:{' '}
+                <strong>
+                  {demand?.label ??
+                    (currentDemandLevel === 'LOW'
+                      ? 'Düşük Talep'
+                      : currentDemandLevel === 'HIGH'
+                        ? 'Yüksek Talep'
+                        : currentDemandLevel === 'PEAK'
+                          ? 'Zirve / Festival'
+                          : 'Normal')}
+                </strong>
+              </span>
+            </div>
+          </div>
+          {isStaff && onDemandChange && (
+            <div
+              className="demand-switcher"
+              role="group"
+              aria-label="Resepsiyon talep simülatörü"
+            >
+              <span className="demand-switcher-label">Talep simülatörü:</span>
+              <div className="demand-switcher-buttons">
+                {DEMAND_OPTIONS.map((option) => {
+                  const active = currentDemandLevel === option.level;
+                  return (
+                    <button
+                      key={option.level}
+                      type="button"
+                      className={`demand-btn ${active ? 'demand-btn--active' : ''}`}
+                      aria-pressed={active}
+                      disabled={demandUpdating}
+                      onClick={() => onDemandChange(option.level)}
+                    >
+                      {option.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -323,6 +405,39 @@ export function ReservationFormSection({
                         )}
                       </span>
                     </div>
+                    {selectedRoom.pricing &&
+                      selectedRoom.pricing.factors.length > 0 && (
+                        <div className="summary-pricing-breakdown">
+                          <div className="summary-row summary-row--muted">
+                            <span>Taban Tutar</span>
+                            <span>
+                              {formatCurrency(
+                                selectedRoom.pricing.baseTotalPrice,
+                                selectedRoom.currency
+                              )}
+                            </span>
+                          </div>
+                          {selectedRoom.pricing.factors.map((factor) => (
+                            <div
+                              key={factor.code}
+                              className="summary-row summary-factor"
+                            >
+                              <span>{factor.label}</span>
+                              <span
+                                className={
+                                  factor.percent > 0
+                                    ? 'factor-delta--up'
+                                    : 'factor-delta--down'
+                                }
+                              >
+                                {factor.percent > 0
+                                  ? `+%${factor.percent}`
+                                  : `-%${Math.abs(factor.percent)}`}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     <div className="summary-total">
                       <span>Toplam Tutar</span>
                       <strong data-testid="summary-total-price">

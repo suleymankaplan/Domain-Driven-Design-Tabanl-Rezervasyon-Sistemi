@@ -1,6 +1,8 @@
 import type {
   ApiErrorPayload,
   CreateReservationPayload,
+  DemandLevel,
+  DemandLevelMeta,
   HealthResponse,
   NotificationDTO,
   ReservationDTO,
@@ -123,6 +125,19 @@ export const apiClient = {
   },
   async getHealth(): Promise<HealthResponse> {
     return request<HealthResponse>('/api/health');
+  },
+
+  async getDemandLevel(): Promise<DemandLevelMeta> {
+    const res = await request<{ data: DemandLevelMeta }>('/api/pricing/demand');
+    return res.data;
+  },
+
+  async setDemandLevel(level: DemandLevel): Promise<DemandLevelMeta> {
+    const res = await request<{ data: DemandLevelMeta }>('/api/pricing/demand', {
+      method: 'PUT',
+      body: JSON.stringify({ level }),
+    });
+    return res.data;
   },
 
   async getRooms(checkIn?: string, checkOut?: string): Promise<RoomDTO[]> {

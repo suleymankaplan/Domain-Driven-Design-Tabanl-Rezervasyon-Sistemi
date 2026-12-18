@@ -24,7 +24,7 @@ export function Access() {
         finally { setActive(false); setBusy(false); }
       }}>Çıkış yap</button>
     </div>
-    <App />
+    <App isStaff={user === 'resepsiyon'} />
   </>;
   return <main className="login-shell">
     <form className="card section-card login-panel" onSubmit={async event => {

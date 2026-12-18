@@ -14,6 +14,20 @@ export function RoomCard({
   justBooked = false,
   onSelect,
 }: RoomCardProps) {
+  const hasDynamicDelta =
+    room.basePricePerNight !== undefined &&
+    room.pricePerNight !== room.basePricePerNight;
+  const deltaPercent = room.pricing
+    ? Math.round((room.pricing.multiplier - 1) * 100)
+    : hasDynamicDelta && room.basePricePerNight
+      ? Math.round(
+          ((room.pricePerNight - room.basePricePerNight) /
+            room.basePricePerNight) *
+            100
+        )
+      : 0;
+  const primaryFactor = room.pricing?.factors[0];
+
   return (
     <button
       type="button"
@@ -58,8 +72,28 @@ export function RoomCard({
         </ul>
       )}
 
+      {hasDynamicDelta && deltaPercent !== 0 && (
+        <div className="room-pricing-tag-row">
+          <span
+            className={`price-delta-badge ${
+              deltaPercent > 0
+                ? 'price-delta-badge--up'
+                : 'price-delta-badge--down'
+            }`}
+          >
+            {deltaPercent > 0 ? `+%${deltaPercent}` : `-%${Math.abs(deltaPercent)}`}
+            {primaryFactor ? ` · ${primaryFactor.label}` : ''}
+          </span>
+        </div>
+      )}
+
       <div className="room-card-footer">
         <div className="room-price">
+          {hasDynamicDelta && room.basePricePerNight !== undefined && (
+            <span className="room-price-base">
+              {formatCurrency(room.basePricePerNight, room.currency)}
+            </span>
+          )}
           <span className="room-price-amount">
             {formatCurrency(room.pricePerNight, room.currency)}
           </span>
