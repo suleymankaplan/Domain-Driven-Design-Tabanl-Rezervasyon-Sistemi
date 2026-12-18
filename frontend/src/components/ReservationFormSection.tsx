@@ -147,7 +147,13 @@ export function ReservationFormSection({
       <Assistant checkIn={checkIn} checkOut={checkOut}
         disabled={roomsLoading || !!availabilityNotice || !checkIn || !checkOut}
         rooms={rooms} count={parsedGuestCount}
-        apply={(room, guests) => {
+        apply={(room, guests, nextCheckIn, nextCheckOut) => {
+          if (nextCheckIn && nextCheckIn !== checkIn) {
+            onCheckInChange(nextCheckIn);
+          }
+          if (nextCheckOut && nextCheckOut !== checkOut) {
+            onCheckOutChange(nextCheckOut);
+          }
           onSelectRoom(room);
           setGuestCountInput(String(guests));
         }} />

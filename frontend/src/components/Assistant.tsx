@@ -10,7 +10,12 @@ interface Props {
   disabled: boolean;
   rooms: RoomDTO[];
   count: number;
-  apply: (room: string, guests: number) => void;
+  apply: (
+    room: string,
+    guests: number,
+    checkIn?: string,
+    checkOut?: string
+  ) => void;
 }
 
 interface Turn {
@@ -106,7 +111,8 @@ export function Assistant({ checkIn, checkOut, disabled, rooms, count, apply }: 
             <div>
               <strong>Oda asistanı</strong>
               <small>
-                {formatDate(checkIn)} – {formatDate(checkOut)}
+                {formatDate(result?.checkIn ?? checkIn)} –{' '}
+                {formatDate(result?.checkOut ?? checkOut)}
               </small>
             </div>
             <button
@@ -139,14 +145,27 @@ export function Assistant({ checkIn, checkOut, disabled, rooms, count, apply }: 
             ))}
             <div className="offers">
               {result?.rooms.map((room) => {
-                const available = rooms.some(
-                  (r) => r.id === room.id && r.available
+                const sameDates =
+                  result.checkIn === checkIn && result.checkOut === checkOut;
+                const available = sameDates
+                  ? rooms.some((r) => r.id === room.id && r.available)
+                  : room.available;
+                const offerNights = calculateNights(
+                  result.checkIn,
+                  result.checkOut
                 );
                 return (
                   <article key={room.id}>
                     <strong>
                       {room.roomNumber} · {room.name}
                     </strong>
+                    <p className="offer-dates">
+                      {formatDate(result.checkIn)} – {formatDate(result.checkOut)}
+                      {offerNights ? ` (${offerNights} gece)` : ''}
+                      {room.pricing?.seasonLabel
+                        ? ` · ${room.pricing.seasonLabel}`
+                        : ''}
+                    </p>
                     <p>
                       {result.guests} kişi · {room.capacity} kişilik oda
                     </p>
@@ -160,7 +179,12 @@ export function Assistant({ checkIn, checkOut, disabled, rooms, count, apply }: 
                       className="btn btn-primary btn-sm"
                       disabled={!available || disabled || busy}
                       onClick={() => {
-                        apply(room.id, result.guests);
+                        apply(
+                          room.id,
+                          result.guests,
+                          result.checkIn,
+                          result.checkOut
+                        );
                         close();
                       }}
                     >

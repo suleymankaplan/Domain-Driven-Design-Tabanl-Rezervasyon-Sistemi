@@ -1421,6 +1421,15 @@ pre {
 }
 .offers strong { color:var(--brand-teal); }
 .offers p { margin: 6px 0; font-size: 13px; }
+.offers .offer-dates {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--brand-teal-soft);
+  color: var(--brand-teal);
+  font-size: 12px;
+  font-weight: 600;
+}
 .offers button { width: 100%; margin-top: 6px; }
 .room-helper { display:flex; gap:8px; padding:12px 12px 6px; }
 .room-helper input { min-width:0; flex:1; font-size:16px; }
