@@ -5,6 +5,7 @@
   "private": true,
   "main": "dist/server.js",
   "scripts": {
+    "demo": "tsx src/demo.ts",
     "dev": "tsx watch src/server.ts",
     "build": "tsc && node -e \"const fs=require('fs');fs.mkdirSync('dist/infrastructure/persistence/postgres',{recursive:true});fs.copyFileSync('src/infrastructure/persistence/postgres/schema.sql','dist/infrastructure/persistence/postgres/schema.sql')\"",
     "start": "node dist/server.js",

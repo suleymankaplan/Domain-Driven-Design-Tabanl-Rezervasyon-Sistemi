@@ -1,10 +1,12 @@
-import 'dotenv/config';
+import { config } from 'dotenv';
 import { createAppContainer } from './container';
 import { createApp } from './presentation/app';
 
+config({ path: ['.env.local', '.env'] });
+
 async function bootstrap(): Promise<void> {
   const port = Number(process.env.PORT) || 3001;
-  const container = await createAppContainer();
+  const container = await createAppContainer({ silentLogs: process.env.NODE_ENV === 'production' });
   const app = createApp(container);
 
   const server = app.listen(port, () => {
