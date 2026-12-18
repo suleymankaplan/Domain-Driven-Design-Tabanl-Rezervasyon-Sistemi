@@ -45,12 +45,14 @@ backend/src/
 │   ├── value-objects/      # DateRange, Money, Email, GuestInfo, RoomType, ReservationStatus
 │   ├── events/             # DomainEvent, ReservationCreatedEvent, ReservationCancelledEvent
 │   ├── errors/             # 12 tipli DomainError sınıfı (400 / 404 / 409)
-│   └── ports/              # IRoomRepository, IReservationRepository, INotificationRepository, INotificationService, IClock, IIdGenerator
-├── application/            # Kullanım senaryoları ve olay dağıtımı (orchestration)
-│   ├── use-cases/          # ListRooms, CreateReservation, ListReservations, GetReservation, CancelReservation, ListNotifications
+│   └── ports/              # IRoomRepository, IReservationRepository, INotificationRepository, INotificationService, IAssistantReplyService, IClock, IIdGenerator
+├── application/            # Kullanım senaryoları, hibrit Türkçe tercih sınıflandırıcısı ve olay dağıtımı
+│   ├── use-cases/          # ListRooms, CreateReservation, ListReservations, GetReservation, CancelReservation, ListNotifications, SuggestRooms
+│   ├── services/           # TurkishPreferenceClassifier (karakter trigram kosinüs benzerliği + bütçe/kişi ayrıştırıcı)
 │   ├── events/             # DomainEventDispatcher & Notification Event Handlers
-│   └── dto/                # RoomDTO, ReservationDTO, NotificationDTO
-├── infrastructure/         # Teknik adaptörler (DB, e-posta simülasyonu, sistem saati)
+│   └── dto/                # RoomDTO, ReservationDTO, NotificationDTO, AssistantSuggestionDTO
+├── infrastructure/         # Teknik adaptörler (DB, Gemini 3.1 Flash-Lite, e-posta simülasyonu, sistem saati)
+│   ├── ai/                 # GeminiAssistantReplyService (IAssistantReplyService adaptörü)
 │   ├── persistence/
 │   │   ├── postgres/       # schema.sql, PostgresDatabase (SSL + seed), Postgres*Repository
 │   │   └── in-memory/      # InMemory*Repository (hızlı test & DATABASE_URL yokken otomatik fallback)
@@ -58,10 +60,13 @@ backend/src/
 │   ├── seed/               # 5 varsayılan oda (101, 102, 201, 202, 301)
 │   ├── clock/              # SystemClock
 │   └── id/                 # UuidGenerator
-├── presentation/           # HTTP REST API (Express), CORS ve merkezi hata yöneticisi
+├── presentation/           # HTTP REST API (Express), oturum erişimi, CORS ve merkezi hata yöneticisi
 │   ├── app.ts              # createApp(container) — Supertest ile doğrudan test edilebilir
+│   ├── access.ts           # Oturum girişi, çıkış ve sahiplik kontrolü
+│   ├── assistant.ts        # /api/assistant HTTP uç noktası ve hız sınırı (doğrudan infrastructure importu yok)
 │   └── middleware/         # errorHandler.ts, asyncHandler.ts
 ├── container.ts            # Composition Root (PostgreSQL / In-Memory bağımlılık enjeksiyonu)
+├── demo.ts                 # Geçici erişim anahtarlarıyla yerel demo sunucusu
 └── server.ts               # Sunucu başlatma ve graceful shutdown (SIGINT/SIGTERM)
 ```
 
@@ -186,10 +191,11 @@ npm test
 Kapsanan test katmanları:
 - **`tests/domain/valueObjects.test.ts`**: `DateRange` (takvim doğruluğu, artık yıl, maksimum 30 gece, yarı açık aralık çakışma/bitişik gün testi, geçmiş tarih), `Money`, `Email`, `GuestInfo`, enum guard testleri.
 - **`tests/domain/reservationAggregate.test.ts`**: `Reservation.create`, otomatik fiyat hesaplama, kapasite aşımı, geçmiş tarih, 24 saat iptal sınır değeri (tam 24:00:00 izinli, 23:59:59 reddedilir), mükerrer iptal engeli, Domain Event üretimi.
-- **`tests/domain/architecturePurity.test.ts`**: `src/domain/` altında hiçbir dış kütüphane (`express`, `pg` vb.) veya dış katman importu bulunmadığını doğrulayan mimari saflık testi.
+- **`tests/domain/architecturePurity.test.ts`**: `src/domain/` altında hiçbir dış kütüphane (`express`, `pg` vb.) veya dış katman importu bulunmadığını ve `src/presentation/` katmanının `src/infrastructure/` katmanından doğrudan import yapmadığını doğrulayan mimari saflık testleri.
 - **`tests/application/useCasesAndEvents.test.ts`**: Kullanım senaryoları, `DomainEventDispatcher`, `SimulatedEmailNotificationService` ve deterministik `IClock` testleri.
 - **`tests/infrastructure/postgresRepositories.test.ts`**: Render SSL yapılandırması, `schema.sql` idempotent kurulum + seed, `PostgresRoomRepository`, `PostgresReservationRepository` (`BEGIN` → `SELECT ... FOR UPDATE` → çakışma kontrolü → `INSERT` → `COMMIT` / `ROLLBACK`) ve `PostgresNotificationRepository` SQL testleri.
 - **`tests/presentation/api.integration.test.ts`**: Supertest ile tüm REST API uç noktaları, 12 `DomainError` kodunun tamamı (`400`/`404`/`409`), aynı gün çıkış/giriş izni, iptal sonrası yeniden rezervasyon ve bildirim akışı uçtan uca entegrasyon testleri.
+- **`tests/presentation/assistant.test.ts`**: Gizlilik garantisi, çok turlu bağlam ve filtre sıfırlama, ondalıklı binlik bütçe ayrıştırması, bekleyen oda karşılaştırması, hız sınırı (`429`) ve Gemini kesintisinde sunucu geri dönüşü testleri.
 
 ### Frontend Testleri (`frontend/src/`)
 
@@ -198,7 +204,7 @@ cd frontend
 npm test
 ```
 
-Vitest + React Testing Library ile oda/rezervasyon/bildirim görüntüleme, rezervasyon oluşturma, DDD kural ihlali hata kodlarının gösterimi, durum filtreleme ve iptal akışlarını doğrular.
+Vitest + React Testing Library ile oda, rezervasyon ve bildirim görüntüleme, rezervasyon oluşturma, DDD kural ihlali hata kodlarının gösterimi, durum filtreleme, iptal akışları, yerel tercih sınıflandırıcısı (`suggest.test.ts`) ve oda asistanı hata/bağlam akışlarını (`Assistant.test.tsx`, `Access.test.tsx`) doğrular.
 
 ---
 
@@ -230,14 +236,14 @@ Bağımlılıklar kuruluysa proje kökünden iki ayrı terminalde çalıştırı
 3. Misafir 1 ile giriş yapın. Giriş tarihini en az üç gün ileri seçin. Sağ alt köşedeki sohbeti açıp “3 kişi deniz manzaralı 3000 TL” yazın. Öneri kartında **Forma aktar** düğmesine basın. 201 numaralı odayı ve kişi sayısını kontrol edin. Örnek bilgilerle rezervasyonu tamamlayın.
 4. Misafir 2 listesinde kayıt görünmez. Aynı tarih ve oda için ikinci istek çakışır. Resepsiyonda ilk kayıt ve bildirim görünür. İptal edip müsaitliği tekrar kontrol edin.
 
-Yerel asistan seçili tarihleri kullanır. Karakter üçlülerinin kosinüs benzerliğiyle en yakın etiketli örneği bulur. Tek tercih, kişi sayısı ve düz rakamla yazılan gecelik TL üst sınırını destekler. Belirsiz tercihte en ucuz uygun odayı seçer. Serbest metin tarayıcıdan çıkmaz. Üretken model kullanılmaz.
+Tarayıcıdaki yerel yedek asistan (`frontend/src/suggest.ts`) seçili tarihleri kullanır. Karakter üçlülerinin kosinüs benzerliğiyle en yakın etiketli örneği bulur; kişi sayısı, binlik ayraçlı veya ondalıklı (`3.000 TL`, `2,5 bin TL`) ve toplam bütçe sınırlarını destekler. Belirsiz tercihte en ucuz uygun odaları kart olarak listeler ve kullanıcının **Forma aktar** onayıyla forma taşır. Serbest metin tarayıcıdan çıkmaz.
 
 Normal sunucuda GUEST_ONE_KEY, GUEST_TWO_KEY ve STAFF_KEY için birbirinden farklı, rastgele en az 16 karakterli gizli anahtarlar ayarlayın. Tanımsız hesap kapalıdır. Uzak ortamda HTTPS kullanın. POST /api/login gövdesi user (misafir1, misafir2 veya resepsiyon) ve password alır. Dönen token, Authorization başlığında Bearer olarak gönderilir. Sağlık ve odalar herkese açıktır. Rezervasyonlar, bildirimler ve POST /api/logout oturum gerektirir. Oturum tek sunucu belleğinde bir saat tutulur. Aynı hesaba yeni giriş eskisini kapatır. Sayfa yenilenince yeniden giriş gerekir. PostgreSQL başlangıcında owner_id eklenir. Eski kayıtları yalnız resepsiyon görebilir. Bu üç sabit hesap ders demosu içindir.
 
-## Gemini 3.1 Flash-Lite
+## Hibrit Yapay Zeka Asistanı ve Gemini 3.1 Flash-Lite
 
-Yerel sunucu için backend/.env.local dosyasında GEMINI_API_KEY tanımlanır. Render ortamında aynı değişken ile üç hesap anahtarı gizli olarak tanımlanmalıdır. Ücret çıkmaması için faturalandırma bağlanmamış ücretsiz bir proje kullanın.
+Yerel sunucu için `backend/.env.local` dosyasında `GEMINI_API_KEY` tanımlanır. Render ortamında aynı değişken ile üç hesap anahtarı gizli olarak tanımlanmalıdır. Ücret çıkmaması için faturalandırma bağlanmamış ücretsiz bir proje kullanın.
 
-POST /api/assistant oturum gerektirir. Mesaj, seçili tarihler (checkIn, checkOut) ve reset alanı alır. Örnek akış “iki kişi deniz manzaralı 3000 TL” → “daha ucuz” → “ilkini” → “Forma aktar”. Tarihleri ekrandan seçin. İlk teklif, kişi sayısı ve fiyat sınırı aynı oturumda sunucu belleğinde tutulur. Yeni sohbet ilk istekte bu bağlamı sıfırlar.
+`POST /api/assistant` oturum gerektirir. Mesaj, seçili tarihler (`checkIn`, `checkOut`) ve `reset` alanı alır. Örnek akış “iki kişi deniz manzaralı 3.000 TL” → “daha ucuz” → “ilkini” → “Forma aktar” şeklindedir. Kullanıcı “bütçe önemli değil” veya “fark etmez” diyerek önceki filtreleri temizleyebilir, ayrıca önce oda numaralarını (“201 ile 202”) sonra kişi sayısını vererek karşılaştırma yapabilir. İlk teklif, kişi sayısı, bütçe ve tercih bağlamı aynı oturumda sunucu belleğinde bir saat süreyle tutulur.
 
-Kural tabanlı sunucu araması kişi sayısını, TL bütçesini ve tek bir oda tercihini işler. Müsaitlik ve toplam fiyat uygulamada hesaplanır. Gemini yalnızca altı sabit konuşma görevinden birine Türkçe cümle üretir. Kullanıcı metni, katalog ve form değerleri Google’a gönderilmez. Hesap başına dakikada altı istek, 12 saniye zaman aşımı vardır. Servis çalışmazsa tarayıcıdaki basit öneri yalnız son mesajı işler. Rezervasyon için form onayı gerekir.
+Sunucu tarafındaki `SuggestRoomsUseCase` bileşeni, `TurkishPreferenceClassifier` (doğrudan anahtar kelime eşleşmesi ve karakter trigram kosinüs benzerliği) ile doğal Türkçe tercihleri, kişi sayısını ve bütçe sınırlarını yerel olarak ayrıştırır. Müsaitlik ve toplam fiyat uygulama katmanında hesaplanır. `IAssistantReplyService` portu üzerinden çalışan `GeminiAssistantReplyService`, Google’a yalnızca yedi sabit sahne talimatından birini göndererek doğal Türkçe yanıt üretir; kullanıcı metni, katalog, tarih ve form değerleri sunucu dışına çıkmaz. Hesap başına dakikada altı istek (`429`) ve 12 saniye zaman aşımı vardır. Gemini geçici olarak yanıt vermezse sunucu eşleşen odaları ve bağlamı koruyarak yerleşik Türkçe yanıtla `fallback: true` döner; sunucunun kendisine ulaşılamazsa tarayıcıdaki yerel arama devreye girer ve öneriyi **Forma aktar** kartı olarak sunar. Rezervasyon için her zaman form onayı gerekir.
