@@ -31,7 +31,9 @@ it('logs in, transfers a suggestion into the form and logs out', async () => {
   fireEvent.click(launcher);
   expect(screen.getByLabelText('Oda tercihiniz')).toHaveValue('3 kişi deniz manzaralı');
   fireEvent.click(screen.getByLabelText('Mesaj gönder'));
-  expect(await screen.findByText(/Oda 201 seçildi/)).toBeInTheDocument();
+  expect(await screen.findByText(/201 · Deniz Manzaralı/)).toBeInTheDocument();
+  expect(document.getElementById('guestCount')).toHaveValue(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Forma aktar' }));
   expect(document.getElementById('guestCount')).toHaveValue(3);
   fireEvent.click(screen.getByText('Çıkış yap'));
   expect(await screen.findByText('Giriş yap')).toBeInTheDocument();

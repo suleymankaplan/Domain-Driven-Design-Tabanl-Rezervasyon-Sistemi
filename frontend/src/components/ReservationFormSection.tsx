@@ -116,7 +116,7 @@ export function ReservationFormSection({
         </div>
       </div>
 
-      <Assistant key={checkIn + '/' + checkOut} checkIn={checkIn} checkOut={checkOut}
+      <Assistant checkIn={checkIn} checkOut={checkOut}
         disabled={roomsLoading || !!availabilityNotice || !checkIn || !checkOut}
         rooms={rooms} count={parsedGuestCount}
         apply={(room, guests) => {

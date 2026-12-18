@@ -112,6 +112,7 @@ export interface Suggestion {
   checkOut: string;
   rooms: (RoomDTO & {totalPrice:number})[];
   reply: string;
+  fallback?: boolean;
 }
 
 export const apiClient = {
