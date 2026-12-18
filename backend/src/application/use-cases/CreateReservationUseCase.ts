@@ -1,7 +1,9 @@
 import {
   DateRange,
+  DynamicPricingService,
   GuestInfo,
   IClock,
+  IDemandPolicyStore,
   IIdGenerator,
   IReservationRepository,
   IRoomRepository,
@@ -28,7 +30,9 @@ export class CreateReservationUseCase {
     private readonly reservationRepository: IReservationRepository,
     private readonly eventDispatcher: DomainEventDispatcher,
     private readonly clock: IClock,
-    private readonly idGenerator: IIdGenerator
+    private readonly idGenerator: IIdGenerator,
+    private readonly pricingService: DynamicPricingService,
+    private readonly demandPolicyStore: IDemandPolicyStore
   ) {}
 
   public async execute(input: CreateReservationInput): Promise<ReservationDTO> {
@@ -45,6 +49,21 @@ export class CreateReservationUseCase {
       throw new RoomNotFoundError(roomId || undefined);
     }
 
+    const now = this.clock.now();
+    const [allRooms, overlapping] = await Promise.all([
+      this.roomRepository.findAll(),
+      this.reservationRepository.findAllConfirmedOverlapping(dateRange)
+    ]);
+    const occupiedRoomCount = new Set(overlapping.map((r) => r.roomId)).size;
+    const quote = this.pricingService.quote({
+      room,
+      dateRange,
+      now,
+      occupiedRoomCount,
+      totalRoomCount: allRooms.length,
+      demandLevel: this.demandPolicyStore.getLevel()
+    });
+
     const reservation = Reservation.create({
       id: this.idGenerator.generate(),
       ownerId: input.ownerId,
@@ -52,7 +71,8 @@ export class CreateReservationUseCase {
       guest,
       dateRange,
       guestCount: input.guestCount,
-      now: this.clock.now()
+      now,
+      totalPrice: quote.totalPrice
     });
 
     await this.reservationRepository.createIfAvailable(reservation);

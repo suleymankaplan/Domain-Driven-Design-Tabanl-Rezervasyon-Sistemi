@@ -1,5 +1,8 @@
 import {
   DateRange,
+  DynamicPricingService,
+  IClock,
+  IDemandPolicyStore,
   IReservationRepository,
   IRoomRepository,
   InvalidDateRangeError
@@ -14,7 +17,10 @@ export interface ListRoomsInput {
 export class ListRoomsUseCase {
   constructor(
     private readonly roomRepository: IRoomRepository,
-    private readonly reservationRepository: IReservationRepository
+    private readonly reservationRepository: IReservationRepository,
+    private readonly pricingService: DynamicPricingService,
+    private readonly demandPolicyStore: IDemandPolicyStore,
+    private readonly clock: IClock
   ) {}
 
   public async execute(input: ListRoomsInput = {}): Promise<RoomDTO[]> {
@@ -42,9 +48,21 @@ export class ListRoomsUseCase {
     const overlapping =
       await this.reservationRepository.findAllConfirmedOverlapping(dateRange);
     const unavailableRoomIds = new Set(overlapping.map((r) => r.roomId));
+    const occupiedRoomCount = unavailableRoomIds.size;
+    const totalRoomCount = rooms.length;
+    const demandLevel = this.demandPolicyStore.getLevel();
+    const now = this.clock.now();
 
-    return rooms.map((room) =>
-      toRoomDTO(room, !unavailableRoomIds.has(room.id))
-    );
+    return rooms.map((room) => {
+      const quote = this.pricingService.quote({
+        room,
+        dateRange: dateRange!,
+        now,
+        occupiedRoomCount,
+        totalRoomCount,
+        demandLevel
+      });
+      return toRoomDTO(room, !unavailableRoomIds.has(room.id), quote);
+    });
   }
 }

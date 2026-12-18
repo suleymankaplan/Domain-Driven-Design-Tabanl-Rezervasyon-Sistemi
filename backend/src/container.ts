@@ -6,13 +6,16 @@ import {
   ListNotificationsUseCase,
   ListReservationsUseCase,
   ListRoomsUseCase,
+  ManageDemandLevelUseCase,
   ReservationCancelledNotificationHandler,
   ReservationCreatedNotificationHandler,
   SuggestRoomsUseCase
 } from './application';
 import {
+  DynamicPricingService,
   IAssistantReplyService,
   IClock,
+  IDemandPolicyStore,
   IIdGenerator,
   INotificationRepository,
   INotificationService,
@@ -23,6 +26,7 @@ import {
 } from './domain';
 import {
   GeminiAssistantReplyService,
+  InMemoryDemandPolicyStore,
   InMemoryNotificationRepository,
   InMemoryReservationRepository,
   InMemoryRoomRepository,
@@ -50,6 +54,8 @@ export interface AppContainer {
   };
   notificationService: INotificationService;
   assistantReplyService: IAssistantReplyService;
+  pricingService: DynamicPricingService;
+  demandPolicyStore: IDemandPolicyStore;
   eventDispatcher: DomainEventDispatcher;
   useCases: {
     listRooms: ListRoomsUseCase;
@@ -59,6 +65,7 @@ export interface AppContainer {
     cancelReservation: CancelReservationUseCase;
     listNotifications: ListNotificationsUseCase;
     suggestRooms: SuggestRoomsUseCase;
+    manageDemandLevel: ManageDemandLevelUseCase;
   };
   close: () => Promise<void>;
 }
@@ -91,7 +98,15 @@ function wireContainer(params: {
   const assistantReplyService = new GeminiAssistantReplyService({
     silent: params.silentLogs
   });
-  const listRooms = new ListRoomsUseCase(params.rooms, params.reservations);
+  const pricingService = new DynamicPricingService();
+  const demandPolicyStore = new InMemoryDemandPolicyStore('NORMAL');
+  const listRooms = new ListRoomsUseCase(
+    params.rooms,
+    params.reservations,
+    pricingService,
+    demandPolicyStore,
+    params.clock
+  );
 
   const eventDispatcher = new DomainEventDispatcher();
   const createdHandler = new ReservationCreatedNotificationHandler(
@@ -123,6 +138,8 @@ function wireContainer(params: {
     },
     notificationService,
     assistantReplyService,
+    pricingService,
+    demandPolicyStore,
     eventDispatcher,
     useCases: {
       listRooms,
@@ -131,7 +148,9 @@ function wireContainer(params: {
         params.reservations,
         eventDispatcher,
         params.clock,
-        params.idGenerator
+        params.idGenerator,
+        pricingService,
+        demandPolicyStore
       ),
       listReservations: new ListReservationsUseCase(params.reservations),
       getReservation: new GetReservationUseCase(params.reservations),
@@ -145,7 +164,8 @@ function wireContainer(params: {
         listRooms,
         assistantReplyService,
         params.clock
-      )
+      ),
+      manageDemandLevel: new ManageDemandLevelUseCase(demandPolicyStore)
     },
     close: params.close
   };

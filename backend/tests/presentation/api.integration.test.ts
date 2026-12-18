@@ -141,7 +141,8 @@ describe('REST API Integration Tests (Supertest)', () => {
         checkOut: '2026-11-15'
       });
     expect(adjacentRes.status).toBe(201);
-    expect(adjacentRes.body.data.totalPrice).toBe(3600);
+    // 2026-11-13 (Fri) -> 2026-11-15 (Sun) is a 2-night weekend stay (+15% -> 2070 * 2 = 4140)
+    expect(adjacentRes.body.data.totalPrice).toBe(4140);
 
     // 4. Overlapping booking rejected with 409 ROOM_NOT_AVAILABLE
     const conflictRes = await agent

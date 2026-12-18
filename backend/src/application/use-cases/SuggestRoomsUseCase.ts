@@ -167,7 +167,7 @@ export class SuggestRoomsUseCase {
       .slice(0, 3)
       .map((room) => ({
         ...room,
-        totalPrice: room.pricePerNight * nights
+        totalPrice: room.pricing?.totalPrice ?? room.pricePerNight * nights
       }));
 
     const scene: AssistantScene = !guests

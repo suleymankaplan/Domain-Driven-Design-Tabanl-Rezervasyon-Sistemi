@@ -1,4 +1,20 @@
-import { Currency, Room, RoomType } from '../../domain';
+import {
+  Currency,
+  DemandLevel,
+  PriceQuote,
+  PricingFactor,
+  Room,
+  RoomType
+} from '../../domain';
+
+export interface RoomPricingDTO {
+  multiplier: number;
+  totalPrice: number;
+  baseTotalPrice: number;
+  occupancyRate: number;
+  demandLevel: DemandLevel;
+  factors: PricingFactor[];
+}
 
 export interface RoomDTO {
   id: string;
@@ -7,21 +23,42 @@ export interface RoomDTO {
   type: RoomType;
   capacity: number;
   pricePerNight: number;
+  basePricePerNight: number;
   currency: Currency;
   amenities: string[];
   available: boolean;
+  pricing?: RoomPricingDTO;
 }
 
-export function toRoomDTO(room: Room, available: boolean): RoomDTO {
+export function toRoomDTO(
+  room: Room,
+  available: boolean,
+  quote?: PriceQuote
+): RoomDTO {
   return {
     id: room.id,
     roomNumber: room.roomNumber,
     name: room.name,
     type: room.type,
     capacity: room.capacity,
-    pricePerNight: room.pricePerNight.amount,
+    pricePerNight: quote
+      ? quote.effectivePricePerNight.amount
+      : room.pricePerNight.amount,
+    basePricePerNight: room.pricePerNight.amount,
     currency: room.pricePerNight.currency,
     amenities: [...room.amenities],
-    available
+    available,
+    ...(quote
+      ? {
+          pricing: {
+            multiplier: quote.multiplier,
+            totalPrice: quote.totalPrice.amount,
+            baseTotalPrice: quote.baseTotalPrice.amount,
+            occupancyRate: quote.occupancyRate,
+            demandLevel: quote.demandLevel,
+            factors: quote.factors
+          }
+        }
+      : {})
   };
 }

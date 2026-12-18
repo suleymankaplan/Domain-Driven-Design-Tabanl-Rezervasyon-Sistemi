@@ -42,9 +42,10 @@ it('keeps messages, dates and inventory local and remembers the first offer', as
     200
   );
   expect(first.body.fallback).toBe(false);
+  // 2099-03-01 is >30 days ahead (-10% early bird -> 2610 * 2 = 5220)
   expect(first.body.rooms[0]).toMatchObject({
     roomNumber: '201',
-    totalPrice: 5800
+    totalPrice: 5220
   });
   expect((await send('daha ucuz').expect(200)).body.rooms[0].roomNumber).toBe(
     '101'
@@ -57,7 +58,7 @@ it('keeps messages, dates and inventory local and remembers the first offer', as
   expect(payloads.join('')).not.toMatch(
     /secret|2099|misafir1|3000|201|deniz|teras|Deluxe/
   );
-  expect((await send('2 kişi toplam 3500 TL', true)).body.rooms).toEqual([]);
+  expect((await send('2 kişi toplam 3000 TL', true)).body.rooms).toEqual([]);
   await send('2 kişi').expect(200);
   const rateLimited = await send('2 kişi').expect(429);
   expect(rateLimited.body.error.code).toBe('RATE_LIMIT_EXCEEDED');
@@ -125,7 +126,7 @@ it('preserves matched rooms with a deterministic Turkish fallback when Gemini fa
   expect(res.body.fallback).toBe(true);
   expect(res.body.rooms[0]).toMatchObject({
     roomNumber: '201',
-    totalPrice: 5800
+    totalPrice: 5220
   });
   expect(res.body.reply).toContain('Forma aktar');
 });

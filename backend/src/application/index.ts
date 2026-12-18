@@ -12,4 +12,5 @@ export * from './use-cases/GetReservationUseCase';
 export * from './use-cases/CancelReservationUseCase';
 export * from './use-cases/ListNotificationsUseCase';
 export * from './use-cases/SuggestRoomsUseCase';
+export * from './use-cases/ManageDemandLevelUseCase';
 export * from './services/TurkishPreferenceClassifier';

@@ -37,7 +37,8 @@ describe('Application Use Cases & Domain Event Notification Flow', () => {
       guestCount: 2
     });
 
-    expect(created.totalPrice).toBe(2900 * 3);
+    // 2026-09-10..13 has 2 weekend nights out of 3 (+10% weekend tariff -> 3190 * 3 = 9570)
+    expect(created.totalPrice).toBe(9570);
     expect(created.nights).toBe(3);
     expect(created.guestEmail).toBe('elif@example.com');
 
@@ -148,5 +149,61 @@ describe('Application Use Cases & Domain Event Notification Flow', () => {
     await expect(
       container.useCases.listRooms.execute({ checkIn: '2026-09-16' })
     ).rejects.toThrow(InvalidDateRangeError);
+  });
+
+  it('recomputes room and reservation prices dynamically when occupancy or demand level changes', async () => {
+    const clock = new FakeClock('2026-11-01T10:00:00.000Z');
+    const container = createInMemoryContainer({ clock, silentLogs: true });
+
+    // Weekday stay (Tue-Thu), 0% occupancy, NORMAL demand -> base price 1800
+    const initialRooms = await container.useCases.listRooms.execute({
+      checkIn: '2026-11-10',
+      checkOut: '2026-11-12'
+    });
+    const room101Before = initialRooms.find((r) => r.id === 'room-101')!;
+    expect(room101Before.pricePerNight).toBe(1800);
+    expect(room101Before.basePricePerNight).toBe(1800);
+    expect(room101Before.pricing?.multiplier).toBe(1);
+
+    // Book 2 rooms -> 40% occupancy (+10% occupancy surge)
+    await container.useCases.createReservation.execute({
+      roomId: 'room-102',
+      guestName: 'Misafir A',
+      guestEmail: 'a@example.com',
+      guestPhone: '05321111111',
+      checkIn: '2026-11-10',
+      checkOut: '2026-11-12',
+      guestCount: 2
+    });
+    await container.useCases.createReservation.execute({
+      roomId: 'room-201',
+      guestName: 'Misafir B',
+      guestEmail: 'b@example.com',
+      guestPhone: '05322222222',
+      checkIn: '2026-11-10',
+      checkOut: '2026-11-12',
+      guestCount: 2
+    });
+
+    const afterBookings = await container.useCases.listRooms.execute({
+      checkIn: '2026-11-10',
+      checkOut: '2026-11-12'
+    });
+    expect(afterBookings.find((r) => r.id === 'room-101')?.pricePerNight).toBe(
+      1980
+    );
+
+    // Reception raises demand level to PEAK (+40%) -> total +50% (1800 * 1.5 = 2700/night)
+    container.useCases.manageDemandLevel.set('PEAK');
+    const createdAtPeak = await container.useCases.createReservation.execute({
+      roomId: 'room-101',
+      guestName: 'Misafir C',
+      guestEmail: 'c@example.com',
+      guestPhone: '05323333333',
+      checkIn: '2026-11-10',
+      checkOut: '2026-11-12',
+      guestCount: 2
+    });
+    expect(createdAtPeak.totalPrice).toBe(2700 * 2);
   });
 });
