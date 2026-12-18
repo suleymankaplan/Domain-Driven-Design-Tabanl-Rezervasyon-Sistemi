@@ -12,6 +12,7 @@ import { ReservationDTO, toReservationDTO } from '../dto/ReservationDTO';
 import { DomainEventDispatcher } from '../events/DomainEventDispatcher';
 
 export interface CreateReservationInput {
+  ownerId?: string;
   roomId: string;
   guestName: string;
   guestEmail: string;
@@ -46,6 +47,7 @@ export class CreateReservationUseCase {
 
     const reservation = Reservation.create({
       id: this.idGenerator.generate(),
+      ownerId: input.ownerId,
       room,
       guest,
       dateRange,

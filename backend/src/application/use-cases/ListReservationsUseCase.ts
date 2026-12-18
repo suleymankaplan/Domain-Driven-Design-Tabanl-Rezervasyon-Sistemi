@@ -8,6 +8,7 @@ import { ReservationDTO, toReservationDTO } from '../dto/ReservationDTO';
 
 export interface ListReservationsInput {
   status?: string;
+  ownerId?: string;
 }
 
 export class ListReservationsUseCase {
@@ -35,6 +36,6 @@ export class ListReservationsUseCase {
       statusFilter ? { status: statusFilter } : undefined
     );
 
-    return reservations.map(toReservationDTO);
+    return reservations.filter(r => !input.ownerId || r.ownerId === input.ownerId).map(toReservationDTO);
   }
 }

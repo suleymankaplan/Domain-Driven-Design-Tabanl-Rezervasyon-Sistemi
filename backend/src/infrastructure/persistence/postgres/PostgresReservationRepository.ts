@@ -13,6 +13,7 @@ import {
 import { PgPoolLike } from './PostgresDatabase';
 
 interface ReservationRow {
+  owner_id: string | null;
   id: string;
   room_id: string;
   room_number: string;
@@ -32,7 +33,7 @@ interface ReservationRow {
 }
 
 const SELECT_RESERVATION_COLUMNS = `
-  id,
+  id, owner_id,
   room_id,
   room_number,
   room_name,
@@ -60,6 +61,7 @@ function toIsoDateOnly(value: string | Date): string {
 function mapReservationRow(row: ReservationRow): Reservation {
   return Reservation.reconstitute({
     id: row.id,
+    ownerId: row.owner_id ?? undefined,
     roomId: row.room_id,
     roomNumber: row.room_number,
     roomName: row.room_name,
@@ -198,12 +200,12 @@ export class PostgresReservationRepository implements IReservationRepository {
            id, room_id, room_number, room_name, room_type,
            guest_name, guest_email, guest_phone,
            check_in, check_out, guest_count,
-           total_price, currency, status, created_at, cancelled_at
+           total_price, currency, status, created_at, cancelled_at, owner_id
          ) VALUES (
            $1, $2, $3, $4, $5,
            $6, $7, $8,
            $9::date, $10::date, $11,
-           $12, $13, $14, $15, $16
+           $12, $13, $14, $15, $16, $17
          )`,
         [
           reservation.id,
@@ -221,7 +223,8 @@ export class PostgresReservationRepository implements IReservationRepository {
           reservation.totalPrice.currency,
           reservation.status,
           reservation.createdAt.toISOString(),
-          reservation.cancelledAt ? reservation.cancelledAt.toISOString() : null
+          reservation.cancelledAt ? reservation.cancelledAt.toISOString() : null,
+          reservation.ownerId ?? null
         ]
       );
 

@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS reservations (
   CONSTRAINT chk_reservations_max_stay CHECK ((check_out - check_in) <= 30)
 );
 
+ALTER TABLE reservations ADD COLUMN IF NOT EXISTS owner_id VARCHAR(64);
+
 CREATE INDEX IF NOT EXISTS idx_reservations_room_status_dates
   ON reservations (room_id, status, check_in, check_out);
 

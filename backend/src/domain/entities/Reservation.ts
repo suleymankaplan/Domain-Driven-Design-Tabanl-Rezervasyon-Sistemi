@@ -20,6 +20,7 @@ const MS_PER_HOUR = 60 * 60 * 1000;
 
 export interface CreateReservationParams {
   id: string;
+  ownerId?: string;
   room: Room;
   guest: GuestInfo;
   dateRange: DateRange;
@@ -29,6 +30,7 @@ export interface CreateReservationParams {
 
 export interface ReconstituteReservationProps {
   id: string;
+  ownerId?: string;
   roomId: string;
   roomNumber: string;
   roomName: string;
@@ -43,6 +45,7 @@ export interface ReconstituteReservationProps {
 }
 
 export class Reservation {
+  public readonly ownerId?: string;
   public readonly id: string;
   public readonly roomId: string;
   public readonly roomNumber: string;
@@ -60,6 +63,7 @@ export class Reservation {
 
   private constructor(props: ReconstituteReservationProps) {
     this.id = props.id;
+    this.ownerId = props.ownerId;
     this.roomId = props.roomId;
     this.roomNumber = props.roomNumber;
     this.roomName = props.roomName;
@@ -124,6 +128,7 @@ export class Reservation {
 
     const reservation = new Reservation({
       id,
+      ownerId: params.ownerId,
       roomId: room.id,
       roomNumber: room.roomNumber,
       roomName: room.name,
