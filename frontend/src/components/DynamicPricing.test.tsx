@@ -35,6 +35,7 @@ function buildRooms(level: DemandLevel): RoomDTO[] {
         baseTotalPrice: 3600,
         occupancyRate: 0.4,
         demandLevel: level,
+        seasonLabel: 'Yaz zirve sezonu',
         factors:
           adjustment !== 0
             ? [
@@ -79,6 +80,7 @@ describe('Dynamic Pricing UI & Reception Demand Simulator', () => {
     render(<App isStaff={false} />);
 
     expect(await screen.findByText('Dinamik Fiyatlandırma')).toBeInTheDocument();
+    expect(screen.getByText('Yaz zirve sezonu')).toBeInTheDocument();
     expect(screen.getByText('%40')).toBeInTheDocument();
     expect(
       screen.queryByRole('group', { name: 'Resepsiyon talep simülatörü' })

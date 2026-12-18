@@ -12,7 +12,7 @@ export interface PricingFactor {
   code:
     | 'OCCUPANCY'
     | 'WEEKEND'
-    | 'HIGH_SEASON'
+    | 'SEASON'
     | 'LAST_MINUTE'
     | 'EARLY_BIRD'
     | 'DEMAND_LEVEL';
@@ -26,6 +26,7 @@ export interface RoomPricingDTO {
   baseTotalPrice: number;
   occupancyRate: number;
   demandLevel: DemandLevel;
+  seasonLabel?: string;
   factors: PricingFactor[];
 }
 

@@ -208,6 +208,11 @@ export function ReservationFormSection({
           <div className="pricing-bar-info">
             <span className="pricing-bar-title">Dinamik Fiyatlandırma</span>
             <div className="pricing-bar-metrics">
+              {activePricing?.seasonLabel && (
+                <span className="pricing-metric-pill">
+                  Sezon: <strong>{activePricing.seasonLabel}</strong>
+                </span>
+              )}
               {occupancyPercent !== null && (
                 <span className="pricing-metric-pill">
                   Doluluk: <strong>%{occupancyPercent}</strong>
