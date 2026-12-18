@@ -7,9 +7,11 @@ import {
   ListReservationsUseCase,
   ListRoomsUseCase,
   ReservationCancelledNotificationHandler,
-  ReservationCreatedNotificationHandler
+  ReservationCreatedNotificationHandler,
+  SuggestRoomsUseCase
 } from './application';
 import {
+  IAssistantReplyService,
   IClock,
   IIdGenerator,
   INotificationRepository,
@@ -20,6 +22,7 @@ import {
   ReservationCreatedEvent
 } from './domain';
 import {
+  GeminiAssistantReplyService,
   InMemoryNotificationRepository,
   InMemoryReservationRepository,
   InMemoryRoomRepository,
@@ -46,6 +49,7 @@ export interface AppContainer {
     notifications: INotificationRepository;
   };
   notificationService: INotificationService;
+  assistantReplyService: IAssistantReplyService;
   eventDispatcher: DomainEventDispatcher;
   useCases: {
     listRooms: ListRoomsUseCase;
@@ -54,6 +58,7 @@ export interface AppContainer {
     getReservation: GetReservationUseCase;
     cancelReservation: CancelReservationUseCase;
     listNotifications: ListNotificationsUseCase;
+    suggestRooms: SuggestRoomsUseCase;
   };
   close: () => Promise<void>;
 }
@@ -83,6 +88,10 @@ function wireContainer(params: {
     params.clock,
     { silent: params.silentLogs }
   );
+  const assistantReplyService = new GeminiAssistantReplyService({
+    silent: params.silentLogs
+  });
+  const listRooms = new ListRoomsUseCase(params.rooms, params.reservations);
 
   const eventDispatcher = new DomainEventDispatcher();
   const createdHandler = new ReservationCreatedNotificationHandler(
@@ -113,9 +122,10 @@ function wireContainer(params: {
       notifications: params.notifications
     },
     notificationService,
+    assistantReplyService,
     eventDispatcher,
     useCases: {
-      listRooms: new ListRoomsUseCase(params.rooms, params.reservations),
+      listRooms,
       createReservation: new CreateReservationUseCase(
         params.rooms,
         params.reservations,
@@ -130,7 +140,12 @@ function wireContainer(params: {
         eventDispatcher,
         params.clock
       ),
-      listNotifications: new ListNotificationsUseCase(params.notifications)
+      listNotifications: new ListNotificationsUseCase(params.notifications),
+      suggestRooms: new SuggestRoomsUseCase(
+        listRooms,
+        assistantReplyService,
+        params.clock
+      )
     },
     close: params.close
   };

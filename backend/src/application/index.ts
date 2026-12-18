@@ -1,6 +1,7 @@
 export * from './dto/RoomDTO';
 export * from './dto/ReservationDTO';
 export * from './dto/NotificationDTO';
+export * from './dto/AssistantSuggestionDTO';
 export * from './events/DomainEventDispatcher';
 export * from './events/handlers/ReservationCreatedNotificationHandler';
 export * from './events/handlers/ReservationCancelledNotificationHandler';
@@ -10,3 +11,5 @@ export * from './use-cases/ListReservationsUseCase';
 export * from './use-cases/GetReservationUseCase';
 export * from './use-cases/CancelReservationUseCase';
 export * from './use-cases/ListNotificationsUseCase';
+export * from './use-cases/SuggestRoomsUseCase';
+export * from './services/TurkishPreferenceClassifier';

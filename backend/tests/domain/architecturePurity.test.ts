@@ -43,4 +43,33 @@ describe('DDD Architecture Layering Purity', () => {
       }
     }
   });
+
+  it('ensures src/presentation/ has ZERO direct imports from src/infrastructure/', () => {
+    const presentationDir = path.resolve(__dirname, '../../src/presentation');
+    const infrastructureDir = path.resolve(
+      __dirname,
+      '../../src/infrastructure'
+    );
+    const files = collectTsFiles(presentationDir);
+    expect(files.length).toBeGreaterThan(0);
+
+    const importRegex =
+      /(?:import\s+(?:[\s\S]*?from\s+)?|require\s*\(\s*)['"]([^'"]+)['"]/g;
+
+    for (const file of files) {
+      const content = fs.readFileSync(file, 'utf-8');
+      const matches = [...content.matchAll(importRegex)];
+      for (const match of matches) {
+        const specifier = match[1];
+        if (!specifier.startsWith('./') && !specifier.startsWith('../')) {
+          continue;
+        }
+        const resolved = path.resolve(path.dirname(file), specifier);
+        expect(
+          resolved.startsWith(infrastructureDir),
+          `Presentation file ${file} must not directly import infrastructure module "${specifier}"`
+        ).toBe(false);
+      }
+    }
+  });
 });

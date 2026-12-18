@@ -14,5 +14,6 @@ export * from './ports/IRoomRepository';
 export * from './ports/IReservationRepository';
 export * from './ports/INotificationRepository';
 export * from './ports/INotificationService';
+export * from './ports/IAssistantReplyService';
 export * from './ports/IClock';
 export * from './ports/IIdGenerator';

@@ -2,6 +2,7 @@ export * from './clock/SystemClock';
 export * from './id/UuidGenerator';
 export * from './seed/defaultRooms';
 export * from './notifications/SimulatedEmailNotificationService';
+export * from './ai/GeminiAssistantReplyService';
 export * from './persistence/in-memory/InMemoryRoomRepository';
 export * from './persistence/in-memory/InMemoryReservationRepository';
 export * from './persistence/in-memory/InMemoryNotificationRepository';
