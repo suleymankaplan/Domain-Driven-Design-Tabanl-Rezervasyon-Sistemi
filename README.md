@@ -31,6 +31,7 @@ Sistem, **Konaklama ve Rezervasyon Bağlamı (`Reservation Bounded Context`)** e
 | **Tarih Aralığı (Date Range)** | `DateRange` (Value Object) | Yarı açık `[checkIn, checkOut)` aralığı olarak modellenen, gece sayısını ve çakışmayı hesaplayan değişmez tarih çifti. |
 | **Para (Money)** | `Money` (Value Object) | Negatif olamayan, 2 ondalık basamağa yuvarlanan ve `TRY` para birimine sahip değişmez parasal değer. |
 | **Misafir Bilgisi (Guest Info)** | `GuestInfo` & `Email` (Value Objects) | Doğrulanmış ad-soyad, normalize edilmiş e-posta ve telefon numarasından oluşan misafir kimlik bilgisi. |
+| **Dinamik Fiyatlandırma** | `DynamicPricingService` (Domain Service) | Seçili tarihlerin doluluk oranı, hafta sonu ve yüksek sezon takvimi, girişe kalan gün sayısı ve resepsiyon talep seviyesine (`LOW`/`NORMAL`/`HIGH`/`PEAK`) göre güncel oda ve rezervasyon fiyatını hesaplayan saf alan servisi. |
 | **Alan Olayı (Domain Event)** | `ReservationCreatedEvent`, `ReservationCancelledEvent` | Rezervasyon oluşturulduğunda veya iptal edildiğinde üretilen, e-posta bildirim simülasyonunu tetikleyen olaylar. |
 | **Alan Hatası (Domain Error)** | `DomainError` hiyerarşisi | İş kuralı ihlallerini standart hata kodu, Türkçe açıklama ve uygun HTTP durum koduyla ifade eden hata modeli. |
 
@@ -42,17 +43,19 @@ Bağımlılıklar her zaman dış katmandan iç katmana (Domain'e) doğru yönle
 backend/src/
 ├── domain/                 # %100 saf TypeScript — Express, pg veya dış kütüphane bağımlılığı YOKTUR
 │   ├── entities/           # Room (Entity), Reservation (Aggregate Root)
-│   ├── value-objects/      # DateRange, Money, Email, GuestInfo, RoomType, ReservationStatus
+│   ├── value-objects/      # DateRange, Money, Email, GuestInfo, RoomType, ReservationStatus, DemandLevel
+│   ├── services/           # DynamicPricingService (doluluk + takvim + talep seviyesi)
 │   ├── events/             # DomainEvent, ReservationCreatedEvent, ReservationCancelledEvent
-│   ├── errors/             # 12 tipli DomainError sınıfı (400 / 404 / 409)
-│   └── ports/              # IRoomRepository, IReservationRepository, INotificationRepository, INotificationService, IAssistantReplyService, IClock, IIdGenerator
+│   ├── errors/             # 13 tipli DomainError sınıfı (400 / 404 / 409)
+│   └── ports/              # IRoomRepository, IReservationRepository, INotificationRepository, INotificationService, IAssistantReplyService, IDemandPolicyStore, IClock, IIdGenerator
 ├── application/            # Kullanım senaryoları, hibrit Türkçe tercih sınıflandırıcısı ve olay dağıtımı
-│   ├── use-cases/          # ListRooms, CreateReservation, ListReservations, GetReservation, CancelReservation, ListNotifications, SuggestRooms
+│   ├── use-cases/          # ListRooms, CreateReservation, ListReservations, GetReservation, CancelReservation, ListNotifications, SuggestRooms, ManageDemandLevel
 │   ├── services/           # TurkishPreferenceClassifier (karakter trigram kosinüs benzerliği + bütçe/kişi ayrıştırıcı)
 │   ├── events/             # DomainEventDispatcher & Notification Event Handlers
 │   └── dto/                # RoomDTO, ReservationDTO, NotificationDTO, AssistantSuggestionDTO
-├── infrastructure/         # Teknik adaptörler (DB, Gemini 3.1 Flash-Lite, e-posta simülasyonu, sistem saati)
+├── infrastructure/         # Teknik adaptörler (DB, Gemini 3.1 Flash-Lite, talep politikası, e-posta simülasyonu, sistem saati)
 │   ├── ai/                 # GeminiAssistantReplyService (IAssistantReplyService adaptörü)
+│   ├── pricing/            # InMemoryDemandPolicyStore (IDemandPolicyStore adaptörü)
 │   ├── persistence/
 │   │   ├── postgres/       # schema.sql, PostgresDatabase (SSL + seed), Postgres*Repository
 │   │   └── in-memory/      # InMemory*Repository (hızlı test & DATABASE_URL yokken otomatik fallback)
@@ -91,7 +94,7 @@ Tüm iş kuralları öncelikli olarak **Domain** katmanındaki Value Object ve A
 | 11 | Zaten `CANCELLED` durumundaki bir rezervasyon tekrar iptal edilemez. | `ALREADY_CANCELLED` | `409` |
 | 12 | Giriş saatine (`${checkIn}T14:00:00.000Z`) **24 saatten az** süre kaldıysa rezervasyon iptal edilemez. | `CANCELLATION_DEADLINE_PASSED` | `409` |
 
-**Otomatik Fiyatlandırma:** Toplam tutar her zaman domain içinde `geceSayısı × odanınGecelikFiyatı` (`Money`) olarak hesaplanır; istemciden fiyat alınmaz.
+**Dinamik Fiyatlandırma (`DynamicPricingService`):** Toplam tutar her zaman domain içinde hesaplanır; istemciden fiyat alınmaz. Taban fiyat üzerine seçili tarihlerdeki gerçek otel doluluğu (`%40` → `+%10`, `%60` → `+%20`, `%80+` → `+%35`), hafta sonu geceleri (`+%15`), yüksek sezon (`+%20`), girişe kalan süre (son 3 gün `+%10`, 30+ gün `-%10`) ve resepsiyonun canlı talep simülatörü (`Düşük -%10`, `Normal %0`, `Yüksek +%20`, `Zirve +%40`) uygulanır; toplam çarpan `0,75x` ile `2,00x` arasında sınırlandırılır. Onaylanmış rezervasyonların kayıtlı tutarı sonradan değişmez.
 
 **Domain Events ve E-posta Simülasyonu:**
 - `ReservationCreated` olayı → `ReservationCreatedNotificationHandler` → Türkçe onay e-postası simülasyonu (`EMAIL_SIMULATION`).
@@ -109,7 +112,9 @@ Sağlık ve oda sorguları ile giriş herkese açıktır. Diğer isteklerde `Aut
 | `POST` | `/api/logout` | Oturumu sonlandırır |
 | `POST` | `/api/assistant` | Seçili tarihlerde oda önerir. Kota ve servis hatalarında 429 veya 503 döner |
 | `GET` | `/api/health` | Sunucu durumu, aktif depolama modu (`postgres` \| `memory`) ve UTC zaman damgası |
-| `GET` | `/api/rooms?checkIn=YYYY-MM-DD&checkOut=YYYY-MM-DD` | Odaları listeler; tarih aralığı verilirse her oda için `available` bilgisini hesaplar |
+| `GET` | `/api/pricing/demand` | Aktif dinamik fiyatlandırma talep seviyesini döner |
+| `PUT` | `/api/pricing/demand` | Yalnızca `resepsiyon` rolüyle talep seviyesini (`LOW`, `NORMAL`, `HIGH`, `PEAK`) günceller |
+| `GET` | `/api/rooms?checkIn=YYYY-MM-DD&checkOut=YYYY-MM-DD` | Odaları listeler; tarih aralığı verilirse her oda için `available` durumunu ve dinamik fiyat kırılımını hesaplar |
 | `GET` | `/api/reservations?status=CONFIRMED\|CANCELLED` | Rezervasyonları en yeniden eskiye listeler |
 | `GET` | `/api/reservations/:id` | Tekil rezervasyon detayını döner |
 | `POST` | `/api/reservations` | Yeni rezervasyon oluşturur (`201`) ve `ReservationCreated` olayını tetikler |
