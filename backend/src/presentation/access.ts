@@ -25,7 +25,7 @@ export function installAccess(app: Express, container: AppContainer, keys: Keys)
     res.set('Cache-Control', 'no-store').json({ user, token });
   });
 
-  app.use(['/api/reservations', '/api/notifications', '/api/logout'], (req, res, next) => {
+  app.use(['/api/reservations', '/api/notifications', '/api/logout', '/api/assistant'], (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     const token = req.get('Authorization')?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] ?? '';
     const session = sessions.get(token);

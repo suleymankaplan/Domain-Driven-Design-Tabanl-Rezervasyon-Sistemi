@@ -1,4 +1,5 @@
 import { installAccess, Keys } from './access';
+import { installAssistant } from './assistant';
 import cors, { CorsOptions } from 'cors';
 import express, { Express, Request, Response } from 'express';
 import { AppContainer } from '../container';
@@ -43,6 +44,7 @@ export function createApp(container: AppContainer, keys: Keys = {
   );
   app.use(express.json());
   installAccess(app, container, keys);
+  installAssistant(app, container);
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.status(200).json({
