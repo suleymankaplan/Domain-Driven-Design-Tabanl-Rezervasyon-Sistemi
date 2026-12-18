@@ -14,6 +14,14 @@ services:
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GUEST_ONE_KEY
+        sync: false
+      - key: GUEST_TWO_KEY
+        sync: false
+      - key: STAFF_KEY
+        sync: false
       - key: NODE_ENV
         value: production
       - key: DATABASE_URL

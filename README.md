@@ -96,8 +96,13 @@ Tüm iş kuralları öncelikli olarak **Domain** katmanındaki Value Object ve A
 
 ## 4. REST API Sözleşmesi
 
+Sağlık ve oda sorguları ile giriş herkese açıktır. Diğer isteklerde `Authorization: Bearer <token>` kullanın. Misafir yalnız kendi kayıtlarına erişir. Resepsiyon tüm kayıtları yönetebilir.
+
 | Yöntem | Uç Nokta | Açıklama |
 | :--- | :--- | :--- |
+| `POST` | `/api/login` | Hesap adı ve erişim anahtarını doğrular |
+| `POST` | `/api/logout` | Oturumu sonlandırır |
+| `POST` | `/api/assistant` | Seçili tarihlerde oda önerir. Kota ve servis hatalarında 429 veya 503 döner |
 | `GET` | `/api/health` | Sunucu durumu, aktif depolama modu (`postgres` \| `memory`) ve UTC zaman damgası |
 | `GET` | `/api/rooms?checkIn=YYYY-MM-DD&checkOut=YYYY-MM-DD` | Odaları listeler; tarih aralığı verilirse her oda için `available` bilgisini hesaplar |
 | `GET` | `/api/reservations?status=CONFIRMED\|CANCELLED` | Rezervasyonları en yeniden eskiye listeler |
@@ -106,14 +111,13 @@ Tüm iş kuralları öncelikli olarak **Domain** katmanındaki Value Object ve A
 | `POST` | `/api/reservations/:id/cancel` | Rezervasyonu iptal eder (`200`, opsiyonel `{ "reason": "..." }`) ve `ReservationCancelled` olayını tetikler |
 | `GET` | `/api/notifications` | Domain Event'ler tarafından oluşturulan simüle e-posta bildirim kayıtlarını listeler |
 
-Hata yanıtları tüm uç noktalarda tek biçimlidir:
+İş kuralı ihlali için örnek yanıt
 
 ```json
 {
   "error": {
     "code": "ROOM_NOT_AVAILABLE",
-    "message": "Seçilen oda bu tarih aralığında başka bir aktif rezervasyonla çakışıyor.",
-    "details": { "roomId": "room-101" }
+    "message": "Seçilen oda bu tarih aralığında başka bir aktif rezervasyonla çakışıyor."
   }
 }
 ```
@@ -136,6 +140,8 @@ Hata yanıtları tüm uç noktalarda tek biçimlidir:
 - Node.js `>= 20` ve `npm`
 
 ### 1) Backend'i Başlatma
+
+`npm run dev` öncesinde .env içindeki üç giriş anahtarını belirleyin. Geçici hesaplarla çalışmak için aşağıdaki yerel demo seçeneğini kullanabilirsiniz.
 
 ```bash
 cd backend
@@ -214,3 +220,24 @@ Render dağıtım adımları:
 1. Vercel panelinde projeyi içe aktarın ve **Root Directory** olarak `frontend` klasörünü seçin.
 2. **Environment Variables** bölümüne `VITE_API_URL` değişkenini ekleyin ve Render API adresinizi (ör. `https://ddd-hotel-reservation-api.onrender.com`) yazın.
 3. [`frontend/vercel.json`](./frontend/vercel.json) SPA fallback yönlendirmelerini otomatik olarak sağlar.
+
+## Yerel demo
+
+Bağımlılıklar kuruluysa proje kökünden iki ayrı terminalde çalıştırın.
+
+1. `npm --prefix backend run demo` yalnızca 127.0.0.1:3001 üzerinde, boş bellek deposuyla başlar. Her açılışta üç ayrı erişim anahtarı terminalde üretilir. Terminali sunumda paylaşmayın.
+2. `VITE_API_URL=http://127.0.0.1:3001 npm --prefix frontend run dev -- --port 5173 --strictPort` komutunu çalıştırın. http://localhost:5173 adresini açın.
+3. Misafir 1 ile giriş yapın. Giriş tarihini en az üç gün ileri seçin. Sağ alt köşedeki sohbeti açıp “3 kişi deniz manzaralı 3000 TL” yazın. Öneri kartında **Forma aktar** düğmesine basın. 201 numaralı odayı ve kişi sayısını kontrol edin. Örnek bilgilerle rezervasyonu tamamlayın.
+4. Misafir 2 listesinde kayıt görünmez. Aynı tarih ve oda için ikinci istek çakışır. Resepsiyonda ilk kayıt ve bildirim görünür. İptal edip müsaitliği tekrar kontrol edin.
+
+Yerel asistan seçili tarihleri kullanır. Karakter üçlülerinin kosinüs benzerliğiyle en yakın etiketli örneği bulur. Tek tercih, kişi sayısı ve düz rakamla yazılan gecelik TL üst sınırını destekler. Belirsiz tercihte en ucuz uygun odayı seçer. Serbest metin tarayıcıdan çıkmaz. Üretken model kullanılmaz.
+
+Normal sunucuda GUEST_ONE_KEY, GUEST_TWO_KEY ve STAFF_KEY için birbirinden farklı, rastgele en az 16 karakterli gizli anahtarlar ayarlayın. Tanımsız hesap kapalıdır. Uzak ortamda HTTPS kullanın. POST /api/login gövdesi user (misafir1, misafir2 veya resepsiyon) ve password alır. Dönen token, Authorization başlığında Bearer olarak gönderilir. Sağlık ve odalar herkese açıktır. Rezervasyonlar, bildirimler ve POST /api/logout oturum gerektirir. Oturum tek sunucu belleğinde bir saat tutulur. Aynı hesaba yeni giriş eskisini kapatır. Sayfa yenilenince yeniden giriş gerekir. PostgreSQL başlangıcında owner_id eklenir. Eski kayıtları yalnız resepsiyon görebilir. Bu üç sabit hesap ders demosu içindir.
+
+## Gemini 3.1 Flash-Lite
+
+Yerel sunucu için backend/.env.local dosyasında GEMINI_API_KEY tanımlanır. Render ortamında aynı değişken ile üç hesap anahtarı gizli olarak tanımlanmalıdır. Ücret çıkmaması için faturalandırma bağlanmamış ücretsiz bir proje kullanın.
+
+POST /api/assistant oturum gerektirir. Mesaj, seçili tarihler (checkIn, checkOut) ve reset alanı alır. Örnek akış “iki kişi deniz manzaralı 3000 TL” → “daha ucuz” → “ilkini” → “Forma aktar”. Tarihleri ekrandan seçin. İlk teklif, kişi sayısı ve fiyat sınırı aynı oturumda sunucu belleğinde tutulur. Yeni sohbet ilk istekte bu bağlamı sıfırlar.
+
+Kural tabanlı sunucu araması kişi sayısını, TL bütçesini ve tek bir oda tercihini işler. Müsaitlik ve toplam fiyat uygulamada hesaplanır. Gemini yalnızca altı sabit konuşma görevinden birine Türkçe cümle üretir. Kullanıcı metni, katalog ve form değerleri Google’a gönderilmez. Hesap başına dakikada altı istek, 12 saniye zaman aşımı vardır. Servis çalışmazsa tarayıcıdaki basit öneri yalnız son mesajı işler. Rezervasyon için form onayı gerekir.
