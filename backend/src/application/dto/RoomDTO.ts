@@ -13,6 +13,7 @@ export interface RoomPricingDTO {
   baseTotalPrice: number;
   occupancyRate: number;
   demandLevel: DemandLevel;
+  seasonLabel: string;
   factors: PricingFactor[];
 }
 
@@ -56,6 +57,7 @@ export function toRoomDTO(
             baseTotalPrice: quote.baseTotalPrice.amount,
             occupancyRate: quote.occupancyRate,
             demandLevel: quote.demandLevel,
+            seasonLabel: quote.seasonLabel,
             factors: quote.factors
           }
         }

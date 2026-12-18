@@ -119,7 +119,8 @@ describe('REST API Integration Tests (Supertest)', () => {
       checkOut: '2026-11-13',
       nights: 3,
       guestCount: 2,
-      totalPrice: 5400,
+      // Nov 10..13 is winter low season (-15% -> 1530 * 3 = 4590)
+      totalPrice: 4590,
       currency: 'TRY',
       status: 'CONFIRMED',
       cancelledAt: null
@@ -141,8 +142,8 @@ describe('REST API Integration Tests (Supertest)', () => {
         checkOut: '2026-11-15'
       });
     expect(adjacentRes.status).toBe(201);
-    // 2026-11-13 (Fri) -> 2026-11-15 (Sun) is a 2-night weekend stay (+15% -> 2070 * 2 = 4140)
-    expect(adjacentRes.body.data.totalPrice).toBe(4140);
+    // Nov 13..15: winter low season (-15%) + 2 weekend nights (+15%) = 0% -> 1800 * 2 = 3600
+    expect(adjacentRes.body.data.totalPrice).toBe(3600);
 
     // 4. Overlapping booking rejected with 409 ROOM_NOT_AVAILABLE
     const conflictRes = await agent
@@ -390,36 +391,37 @@ it('restricts demand level updates to reception and recalculates room and bookin
   const staffLogin = await request(app).post('/api/login').send({ user: 'resepsiyon', password: keys.resepsiyon }).expect(200);
   const staff = request.agent(app).set('Authorization', 'Bearer ' + staffLogin.body.token);
 
-  // Create reservation at NORMAL demand (3 weekday nights * 1800 = 5400)
+  // Create reservation at NORMAL demand in winter low season (-15% -> 1530 * 3 = 4590)
   const firstBooking = await guest.post('/api/reservations').send(VALID_PAYLOAD).expect(201);
-  expect(firstBooking.body.data.totalPrice).toBe(5400);
+  expect(firstBooking.body.data.totalPrice).toBe(4590);
 
   // Invalid demand level rejected with 400
   const invalid = await staff.put('/api/pricing/demand').send({ level: 'SUPER' }).expect(400);
   expect(invalid.body.error.code).toBe('INVALID_DEMAND_LEVEL');
 
-  // Staff sets PEAK (+40%)
+  // Staff sets PEAK (+40%); combined with winter (-15%) -> +25%
   const updated = await staff.put('/api/pricing/demand').send({ level: 'PEAK' }).expect(200);
   expect(updated.body.data).toMatchObject({ level: 'PEAK', adjustmentPercent: 40 });
 
-  // Rooms reflect PEAK pricing (room-102: 1950 * 1.4 = 2730/night)
+  // Rooms reflect combined pricing (room-102: 1950 * 1.25 = 2438/night)
   const roomsRes = await request(app)
     .get('/api/rooms')
     .query({ checkIn: '2026-11-10', checkOut: '2026-11-13' })
     .expect(200);
   const room102 = roomsRes.body.data.find((r: { id: string }) => r.id === 'room-102');
   expect(room102.basePricePerNight).toBe(1950);
-  expect(room102.pricePerNight).toBe(2730);
-  expect(room102.pricing.multiplier).toBe(1.4);
+  expect(room102.pricePerNight).toBe(2438);
+  expect(room102.pricing.multiplier).toBe(1.25);
+  expect(room102.pricing.seasonLabel).toBe('Kış düşük sezonu');
 
-  // Existing confirmed reservation keeps its locked price (5400)
+  // Existing confirmed reservation keeps its locked price (4590)
   const locked = await guest.get('/api/reservations/' + firstBooking.body.data.id).expect(200);
-  expect(locked.body.data.totalPrice).toBe(5400);
+  expect(locked.body.data.totalPrice).toBe(4590);
 
-  // New reservation uses updated PEAK price (2730 * 3 = 8190)
+  // New reservation uses updated PEAK price (2438 * 3 = 7314)
   const secondBooking = await guest
     .post('/api/reservations')
     .send({ ...VALID_PAYLOAD, roomId: 'room-102' })
     .expect(201);
-  expect(secondBooking.body.data.totalPrice).toBe(8190);
+  expect(secondBooking.body.data.totalPrice).toBe(7314);
 });

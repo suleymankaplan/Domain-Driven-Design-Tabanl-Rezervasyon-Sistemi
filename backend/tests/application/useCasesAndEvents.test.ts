@@ -37,8 +37,8 @@ describe('Application Use Cases & Domain Event Notification Flow', () => {
       guestCount: 2
     });
 
-    // 2026-09-10..13 has 2 weekend nights out of 3 (+10% weekend tariff -> 3190 * 3 = 9570)
-    expect(created.totalPrice).toBe(9570);
+    // 2026-09-10..13: September spring (+15%) + 2/3 weekend nights (+10%) = +25% -> 3625 * 3 = 10875
+    expect(created.totalPrice).toBe(10875);
     expect(created.nights).toBe(3);
     expect(created.guestEmail).toBe('elif@example.com');
 
@@ -152,13 +152,13 @@ describe('Application Use Cases & Domain Event Notification Flow', () => {
   });
 
   it('recomputes room and reservation prices dynamically when occupancy or demand level changes', async () => {
-    const clock = new FakeClock('2026-11-01T10:00:00.000Z');
+    const clock = new FakeClock('2026-10-01T10:00:00.000Z');
     const container = createInMemoryContainer({ clock, silentLogs: true });
 
-    // Weekday stay (Tue-Thu), 0% occupancy, NORMAL demand -> base price 1800
+    // Neutral October weekday stay (Tue-Thu), 0% occupancy, NORMAL demand -> base price 1800
     const initialRooms = await container.useCases.listRooms.execute({
-      checkIn: '2026-11-10',
-      checkOut: '2026-11-12'
+      checkIn: '2026-10-13',
+      checkOut: '2026-10-15'
     });
     const room101Before = initialRooms.find((r) => r.id === 'room-101')!;
     expect(room101Before.pricePerNight).toBe(1800);
@@ -171,8 +171,8 @@ describe('Application Use Cases & Domain Event Notification Flow', () => {
       guestName: 'Misafir A',
       guestEmail: 'a@example.com',
       guestPhone: '05321111111',
-      checkIn: '2026-11-10',
-      checkOut: '2026-11-12',
+      checkIn: '2026-10-13',
+      checkOut: '2026-10-15',
       guestCount: 2
     });
     await container.useCases.createReservation.execute({
@@ -180,14 +180,14 @@ describe('Application Use Cases & Domain Event Notification Flow', () => {
       guestName: 'Misafir B',
       guestEmail: 'b@example.com',
       guestPhone: '05322222222',
-      checkIn: '2026-11-10',
-      checkOut: '2026-11-12',
+      checkIn: '2026-10-13',
+      checkOut: '2026-10-15',
       guestCount: 2
     });
 
     const afterBookings = await container.useCases.listRooms.execute({
-      checkIn: '2026-11-10',
-      checkOut: '2026-11-12'
+      checkIn: '2026-10-13',
+      checkOut: '2026-10-15'
     });
     expect(afterBookings.find((r) => r.id === 'room-101')?.pricePerNight).toBe(
       1980
@@ -200,8 +200,8 @@ describe('Application Use Cases & Domain Event Notification Flow', () => {
       guestName: 'Misafir C',
       guestEmail: 'c@example.com',
       guestPhone: '05323333333',
-      checkIn: '2026-11-10',
-      checkOut: '2026-11-12',
+      checkIn: '2026-10-13',
+      checkOut: '2026-10-15',
       guestCount: 2
     });
     expect(createdAtPeak.totalPrice).toBe(2700 * 2);

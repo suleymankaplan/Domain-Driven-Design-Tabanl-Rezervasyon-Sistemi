@@ -6,7 +6,7 @@ import { Money } from '../value-objects/Money';
 export type PricingFactorCode =
   | 'OCCUPANCY'
   | 'WEEKEND'
-  | 'HIGH_SEASON'
+  | 'SEASON'
   | 'LAST_MINUTE'
   | 'EARLY_BIRD'
   | 'DEMAND_LEVEL';
@@ -25,6 +25,7 @@ export interface PriceQuote {
   multiplier: number;
   occupancyRate: number;
   demandLevel: DemandLevel;
+  seasonLabel: string;
   factors: PricingFactor[];
 }
 
@@ -37,23 +38,51 @@ export interface PricingContext {
   demandLevel: DemandLevel;
 }
 
+interface SeasonInfo {
+  percent: number;
+  label: string;
+}
+
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
-const MIN_MULTIPLIER = 0.75;
-const MAX_MULTIPLIER = 2.0;
+const MIN_MULTIPLIER = 0.7;
+const MAX_MULTIPLIER = 2.5;
 
 function parseUtcMidnight(isoDate: string): number {
   const [y, m, d] = isoDate.split('-').map(Number);
   return Date.UTC(y, m - 1, d);
 }
 
-function isPeakSeasonNight(utcDate: Date): boolean {
+function getNightSeason(utcDate: Date): SeasonInfo {
   const month = utcDate.getUTCMonth() + 1; // 1..12
   const day = utcDate.getUTCDate();
-  // Summer high season (June - August) or New Year holiday week (Dec 28 - Jan 3)
-  if (month >= 6 && month <= 8) return true;
-  if (month === 12 && day >= 28) return true;
-  if (month === 1 && day <= 3) return true;
-  return false;
+
+  // New Year holiday week (Dec 28 - Jan 3)
+  if ((month === 12 && day >= 28) || (month === 1 && day <= 3)) {
+    return { percent: 40, label: 'Yılbaşı özel sezonu' };
+  }
+
+  // Peak summer (July - August)
+  if (month === 7 || month === 8) {
+    return { percent: 65, label: 'Yaz zirve sezonu' };
+  }
+
+  // Early summer (June)
+  if (month === 6) {
+    return { percent: 45, label: 'Yaz sezonu' };
+  }
+
+  // Spring / shoulder high demand (April, May, September)
+  if (month === 4 || month === 5 || month === 9) {
+    return { percent: 15, label: 'Bahar sezonu' };
+  }
+
+  // Neutral transition months (March, October)
+  if (month === 3 || month === 10) {
+    return { percent: 0, label: 'Standart sezon' };
+  }
+
+  // Low winter season (November, December before 28th, January after 3rd, February)
+  return { percent: -15, label: 'Kış düşük sezonu' };
 }
 
 function isWeekendNight(utcDate: Date): boolean {
@@ -63,8 +92,8 @@ function isWeekendNight(utcDate: Date): boolean {
 
 /**
  * Pure DDD Domain Service that computes dynamic room pricing from
- * real occupancy, calendar/seasonality rules, booking lead time,
- * and the active demand policy level.
+ * seasonal demand curves, weekend nights, real occupancy, booking lead time,
+ * and the active reception demand policy level.
  */
 export class DynamicPricingService {
   public quote(context: PricingContext): PriceQuote {
@@ -83,15 +112,49 @@ export class DynamicPricingService {
 
     const factors: PricingFactor[] = [];
 
-    // 1. Per-night calendar & seasonality check
+    // 1. Per-night seasonality & weekend tariff
     const checkInMs = parseUtcMidnight(dateRange.checkIn);
     let weekendNights = 0;
-    let peakSeasonNights = 0;
+    let seasonPercentSum = 0;
+    const seasonCounts = new Map<string, { count: number; percent: number }>();
 
     for (let i = 0; i < nights; i += 1) {
       const nightDate = new Date(checkInMs + i * MS_PER_DAY);
       if (isWeekendNight(nightDate)) weekendNights += 1;
-      if (isPeakSeasonNight(nightDate)) peakSeasonNights += 1;
+
+      const season = getNightSeason(nightDate);
+      seasonPercentSum += season.percent;
+      const existing = seasonCounts.get(season.label);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        seasonCounts.set(season.label, { count: 1, percent: season.percent });
+      }
+    }
+
+    // Pick dominant season label (most nights, breaking ties by strongest absolute effect)
+    let seasonLabel = 'Standart sezon';
+    let bestCount = -1;
+    let bestAbsPercent = -1;
+    for (const [label, stats] of seasonCounts) {
+      const absP = Math.abs(stats.percent);
+      if (
+        stats.count > bestCount ||
+        (stats.count === bestCount && absP > bestAbsPercent)
+      ) {
+        seasonLabel = label;
+        bestCount = stats.count;
+        bestAbsPercent = absP;
+      }
+    }
+
+    const seasonPercent = Math.round(seasonPercentSum / nights);
+    if (seasonPercent !== 0) {
+      factors.push({
+        code: 'SEASON',
+        label: seasonLabel,
+        percent: seasonPercent
+      });
     }
 
     const weekendPercent =
@@ -104,16 +167,6 @@ export class DynamicPricingService {
             ? 'Hafta sonu tarifesi'
             : `Hafta sonu (${weekendNights}/${nights} gece)`,
         percent: weekendPercent
-      });
-    }
-
-    const peakSeasonPercent =
-      peakSeasonNights > 0 ? Math.round((peakSeasonNights / nights) * 20) : 0;
-    if (peakSeasonPercent > 0) {
-      factors.push({
-        code: 'HIGH_SEASON',
-        label: 'Yüksek sezon',
-        percent: peakSeasonPercent
       });
     }
 
@@ -178,8 +231,8 @@ export class DynamicPricingService {
     }
 
     const totalPercent =
+      seasonPercent +
       weekendPercent +
-      peakSeasonPercent +
       occupancyPercent +
       leadTimePercent +
       demandMeta.adjustmentPercent;
@@ -202,6 +255,7 @@ export class DynamicPricingService {
       multiplier: clampedMultiplier,
       occupancyRate,
       demandLevel,
+      seasonLabel,
       factors
     };
   }
