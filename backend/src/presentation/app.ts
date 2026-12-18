@@ -54,6 +54,21 @@ export function createApp(container: AppContainer, keys: Keys = {
     });
   });
 
+  app.get('/api/pricing/demand', (_req: Request, res: Response) => {
+    res.status(200).json({
+      data: container.useCases.manageDemandLevel.get()
+    });
+  });
+
+  app.put(
+    '/api/pricing/demand',
+    asyncHandler(async (req: Request, res: Response) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const updated = container.useCases.manageDemandLevel.set(body.level);
+      res.status(200).json({ data: updated });
+    })
+  );
+
   app.get(
     '/api/rooms',
     asyncHandler(async (req: Request, res: Response) => {

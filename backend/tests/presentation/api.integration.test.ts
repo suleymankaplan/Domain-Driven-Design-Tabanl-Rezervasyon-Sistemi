@@ -372,3 +372,54 @@ it('isolates guest records, notifications and cancellation while allowing recept
   await a.post('/api/logout').expect(204);
   await a.get(url).expect(401);
 });
+
+it('restricts demand level updates to reception and recalculates room and booking prices', async () => {
+  const keys = { misafir1: 'test-first-guest-key', resepsiyon: 'staff-test-password' };
+  const app = createApp(createInMemoryContainer({ clock: new TestClock('2026-11-01T10:00:00Z') }), keys);
+
+  const initialDemand = await request(app).get('/api/pricing/demand').expect(200);
+  expect(initialDemand.body.data).toMatchObject({ level: 'NORMAL', adjustmentPercent: 0 });
+
+  await request(app).put('/api/pricing/demand').send({ level: 'PEAK' }).expect(401);
+
+  const guestLogin = await request(app).post('/api/login').send({ user: 'misafir1', password: keys.misafir1 }).expect(200);
+  const guest = request.agent(app).set('Authorization', 'Bearer ' + guestLogin.body.token);
+  const forbidden = await guest.put('/api/pricing/demand').send({ level: 'PEAK' }).expect(403);
+  expect(forbidden.body.error.code).toBe('FORBIDDEN');
+
+  const staffLogin = await request(app).post('/api/login').send({ user: 'resepsiyon', password: keys.resepsiyon }).expect(200);
+  const staff = request.agent(app).set('Authorization', 'Bearer ' + staffLogin.body.token);
+
+  // Create reservation at NORMAL demand (3 weekday nights * 1800 = 5400)
+  const firstBooking = await guest.post('/api/reservations').send(VALID_PAYLOAD).expect(201);
+  expect(firstBooking.body.data.totalPrice).toBe(5400);
+
+  // Invalid demand level rejected with 400
+  const invalid = await staff.put('/api/pricing/demand').send({ level: 'SUPER' }).expect(400);
+  expect(invalid.body.error.code).toBe('INVALID_DEMAND_LEVEL');
+
+  // Staff sets PEAK (+40%)
+  const updated = await staff.put('/api/pricing/demand').send({ level: 'PEAK' }).expect(200);
+  expect(updated.body.data).toMatchObject({ level: 'PEAK', adjustmentPercent: 40 });
+
+  // Rooms reflect PEAK pricing (room-102: 1950 * 1.4 = 2730/night)
+  const roomsRes = await request(app)
+    .get('/api/rooms')
+    .query({ checkIn: '2026-11-10', checkOut: '2026-11-13' })
+    .expect(200);
+  const room102 = roomsRes.body.data.find((r: { id: string }) => r.id === 'room-102');
+  expect(room102.basePricePerNight).toBe(1950);
+  expect(room102.pricePerNight).toBe(2730);
+  expect(room102.pricing.multiplier).toBe(1.4);
+
+  // Existing confirmed reservation keeps its locked price (5400)
+  const locked = await guest.get('/api/reservations/' + firstBooking.body.data.id).expect(200);
+  expect(locked.body.data.totalPrice).toBe(5400);
+
+  // New reservation uses updated PEAK price (2730 * 3 = 8190)
+  const secondBooking = await guest
+    .post('/api/reservations')
+    .send({ ...VALID_PAYLOAD, roomId: 'room-102' })
+    .expect(201);
+  expect(secondBooking.body.data.totalPrice).toBe(8190);
+});

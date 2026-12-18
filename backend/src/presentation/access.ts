@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import type { Express } from 'express';
+import type { Express, RequestHandler } from 'express';
 import type { AppContainer } from '../container';
 import { asyncHandler } from './middleware/asyncHandler';
 
@@ -25,7 +25,7 @@ export function installAccess(app: Express, container: AppContainer, keys: Keys)
     res.set('Cache-Control', 'no-store').json({ user, token });
   });
 
-  app.use(['/api/reservations', '/api/notifications', '/api/logout', '/api/assistant'], (req, res, next) => {
+  const requireSession: RequestHandler = (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     const token = req.get('Authorization')?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] ?? '';
     const session = sessions.get(token);
@@ -36,6 +36,20 @@ export function installAccess(app: Express, container: AppContainer, keys: Keys)
     res.locals.token = token;
     res.locals.user = session.user;
     res.locals.ownerId = session.user === 'resepsiyon' ? undefined : session.user;
+    next();
+  };
+
+  app.use(['/api/reservations', '/api/notifications', '/api/logout', '/api/assistant'], requireSession);
+  app.put('/api/pricing/demand', requireSession, (_req, res, next) => {
+    if (res.locals.user !== 'resepsiyon') {
+      res.status(403).json({
+        error: {
+          code: 'FORBIDDEN',
+          message: 'Talep seviyesini yalnızca resepsiyon değiştirebilir.'
+        }
+      });
+      return;
+    }
     next();
   });
   app.post('/api/logout', (_req, res) => {
