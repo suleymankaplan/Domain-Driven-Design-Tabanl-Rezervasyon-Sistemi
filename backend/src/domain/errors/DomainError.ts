@@ -11,7 +11,8 @@ export type DomainErrorCode =
   | 'RESERVATION_NOT_FOUND'
   | 'ALREADY_CANCELLED'
   | 'CANCELLATION_DEADLINE_PASSED'
-  | 'INVALID_RESERVATION_STATUS';
+  | 'INVALID_RESERVATION_STATUS'
+  | 'INVALID_DEMAND_LEVEL';
 
 export class DomainError extends Error {
   public readonly code: DomainErrorCode;
@@ -144,5 +145,16 @@ export class CancellationDeadlinePassedError extends DomainError {
     details?: Record<string, unknown>
   ) {
     super('CANCELLATION_DEADLINE_PASSED', message, 409, details);
+  }
+}
+
+export class InvalidDemandLevelError extends DomainError {
+  constructor(provided?: unknown) {
+    super(
+      'INVALID_DEMAND_LEVEL',
+      'Geçersiz talep seviyesi. Beklenen değerler: LOW, NORMAL, HIGH, PEAK.',
+      400,
+      provided !== undefined ? { provided } : undefined
+    );
   }
 }

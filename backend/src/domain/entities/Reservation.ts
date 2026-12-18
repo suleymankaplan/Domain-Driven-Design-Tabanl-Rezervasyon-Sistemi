@@ -26,6 +26,7 @@ export interface CreateReservationParams {
   dateRange: DateRange;
   guestCount: number;
   now: Date;
+  totalPrice?: Money;
 }
 
 export interface ReconstituteReservationProps {
@@ -123,7 +124,7 @@ export class Reservation {
       );
     }
 
-    const totalPrice = room.calculateTotalPrice(dateRange);
+    const totalPrice = params.totalPrice ?? room.calculateTotalPrice(dateRange);
     const createdAt = new Date(now.getTime());
 
     const reservation = new Reservation({
