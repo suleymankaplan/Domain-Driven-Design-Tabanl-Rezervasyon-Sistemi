@@ -106,7 +106,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+export interface Suggestion {
+  guests: number;
+  checkIn: string;
+  checkOut: string;
+  rooms: (RoomDTO & {totalPrice:number})[];
+  reply: string;
+}
+
 export const apiClient = {
+  assistant(message:string, checkIn:string, checkOut:string, reset:boolean) {
+    return request<Suggestion>('/api/assistant', {
+      method:'POST', body:JSON.stringify({message,checkIn,checkOut,reset})
+    });
+  },
   async getHealth(): Promise<HealthResponse> {
     return request<HealthResponse>('/api/health');
   },

@@ -1,3 +1,4 @@
+import { Assistant } from './Assistant';
 import { useState, type FormEvent } from 'react';
 import type {
   CreateReservationPayload,
@@ -115,6 +116,13 @@ export function ReservationFormSection({
         </div>
       </div>
 
+      <Assistant key={checkIn + '/' + checkOut} checkIn={checkIn} checkOut={checkOut}
+        disabled={roomsLoading || !!availabilityNotice || !checkIn || !checkOut}
+        rooms={rooms} count={parsedGuestCount}
+        apply={(room, guests) => {
+          onSelectRoom(room);
+          setGuestCountInput(String(guests));
+        }} />
       {/* Tarih Aralığı Seçimi */}
       <div className="date-range-bar">
         <div className="form-field">
