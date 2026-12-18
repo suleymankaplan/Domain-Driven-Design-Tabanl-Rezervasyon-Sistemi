@@ -1,17 +1,27 @@
 import {
   DateRange,
+  DemandLevel,
   DynamicPricingService,
   IClock,
   IDemandPolicyStore,
   IReservationRepository,
   IRoomRepository,
-  InvalidDateRangeError
+  InvalidDateRangeError,
+  Reservation,
+  Room
 } from '../../domain';
 import { RoomDTO, toRoomDTO } from '../dto/RoomDTO';
 
 export interface ListRoomsInput {
   checkIn?: string;
   checkOut?: string;
+}
+
+export interface RoomPricingSnapshot {
+  rooms: Room[];
+  confirmedReservations: Reservation[];
+  demandLevel: DemandLevel;
+  now: Date;
 }
 
 export class ListRoomsUseCase {
@@ -47,20 +57,50 @@ export class ListRoomsUseCase {
 
     const overlapping =
       await this.reservationRepository.findAllConfirmedOverlapping(dateRange);
-    const unavailableRoomIds = new Set(overlapping.map((r) => r.roomId));
-    const occupiedRoomCount = unavailableRoomIds.size;
-    const totalRoomCount = rooms.length;
-    const demandLevel = this.demandPolicyStore.getLevel();
-    const now = this.clock.now();
+    return this.evaluateForDateRange(
+      {
+        rooms,
+        confirmedReservations: overlapping,
+        demandLevel: this.demandPolicyStore.getLevel(),
+        now: this.clock.now()
+      },
+      dateRange
+    );
+  }
 
-    return rooms.map((room) => {
+  public async loadPricingSnapshot(): Promise<RoomPricingSnapshot> {
+    const [rooms, confirmedReservations] = await Promise.all([
+      this.roomRepository.findAll(),
+      this.reservationRepository.findAll({ status: 'CONFIRMED' })
+    ]);
+    return {
+      rooms,
+      confirmedReservations,
+      demandLevel: this.demandPolicyStore.getLevel(),
+      now: this.clock.now()
+    };
+  }
+
+  public evaluateForDateRange(
+    snapshot: RoomPricingSnapshot,
+    dateRange: DateRange
+  ): RoomDTO[] {
+    const unavailableRoomIds = new Set(
+      snapshot.confirmedReservations
+        .filter((res) => res.overlapsActiveStay(dateRange))
+        .map((res) => res.roomId)
+    );
+    const occupiedRoomCount = unavailableRoomIds.size;
+    const totalRoomCount = snapshot.rooms.length;
+
+    return snapshot.rooms.map((room) => {
       const quote = this.pricingService.quote({
         room,
-        dateRange: dateRange!,
-        now,
+        dateRange,
+        now: snapshot.now,
         occupiedRoomCount,
         totalRoomCount,
-        demandLevel
+        demandLevel: snapshot.demandLevel
       });
       return toRoomDTO(room, !unavailableRoomIds.has(room.id), quote);
     });

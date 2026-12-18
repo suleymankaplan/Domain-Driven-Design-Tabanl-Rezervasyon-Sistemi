@@ -131,13 +131,12 @@ it('preserves matched rooms with a deterministic Turkish fallback when Gemini fa
   expect(res.body.reply).toContain('Forma aktar');
 });
 
-it('resolves seasonal phrases like "Yazın" into summer peak dates and pricing and keeps date context across turns', async () => {
+it('finds the genuinely cheapest available dates across monthly and seasonal windows', async () => {
   vi.stubEnv('GEMINI_API_KEY', 'test-key');
   const password = 'only-for-test-fixture';
   const fixedClock = { now: () => new Date('2026-12-18T12:00:00.000Z') };
-  const app = createApp(createInMemoryContainer({ clock: fixedClock }), {
-    misafir1: password
-  });
+  const container = createInMemoryContainer({ clock: fixedClock });
+  const app = createApp(container, { misafir1: password });
   const login = await request(app)
     .post('/api/login')
     .send({ user: 'misafir1', password })
@@ -154,6 +153,58 @@ it('resolves seasonal phrases like "Yazın" into summer peak dates and pricing a
     })
   );
 
+  // "Temmuz ayı için 2 kişi 2 gece en ucuz" avoids Friday/Saturday nights (+8%/+15%) and finds 2790 TL/night weekday stay
+  const july = await agent
+    .post('/api/assistant')
+    .send({
+      message: 'Temmuz ayı için 2 kişi 2 gece en ucuz',
+      checkIn: '2026-12-20',
+      checkOut: '2026-12-22',
+      reset: true
+    })
+    .expect(200);
+
+  // 2027-07-01 is Thu (01-03 hits Fri); 2027-07-04 (Sun) -> 2027-07-06 (Tue) is pure weekday in July (+65% -10% = +55% -> 2790/night)
+  expect(july.body.checkIn).toBe('2027-07-04');
+  expect(july.body.checkOut).toBe('2027-07-06');
+  expect(july.body.guests).toBe(2);
+  expect(july.body.rooms[0]).toMatchObject({
+    roomNumber: '101',
+    pricePerNight: 2790,
+    totalPrice: 5580
+  });
+  expect(july.body.rooms[0].pricing.seasonLabel).toBe('Yaz zirve sezonu');
+
+  // If room 101 is booked on 2027-07-04..06, assistant automatically shifts to the next cheapest weekday stay in July
+  await container.useCases.createReservation.execute({
+    roomId: 'room-101',
+    guestName: 'Dolu Misafir',
+    guestEmail: 'dolu@example.com',
+    guestPhone: '05321112233',
+    checkIn: '2027-07-04',
+    checkOut: '2027-07-06',
+    guestCount: 2
+  });
+
+  const julyAfterBook = await agent
+    .post('/api/assistant')
+    .send({
+      message: 'Temmuz ayı için 2 kişi 2 gece en ucuz',
+      checkIn: '2026-12-20',
+      checkOut: '2026-12-22',
+      reset: true
+    })
+    .expect(200);
+
+  expect(julyAfterBook.body.checkIn).toBe('2027-07-06');
+  expect(julyAfterBook.body.checkOut).toBe('2027-07-08');
+  expect(julyAfterBook.body.rooms[0]).toMatchObject({
+    roomNumber: '101',
+    pricePerNight: 2790,
+    totalPrice: 5580
+  });
+
+  // "Yazın 2 kişilik en ucuz odaları listele" scans Jun-Aug and picks June weekday (+45% -10% = +35% -> 2430/night)
   const summer = await agent
     .post('/api/assistant')
     .send({
@@ -164,18 +215,16 @@ it('resolves seasonal phrases like "Yazın" into summer peak dates and pricing a
     })
     .expect(200);
 
-  // "Yazın" resolves to mid-July 2027 (Thu+Fri: +65% peak summer, +8% weekend, -10% early-bird -> +63% -> 2934 * 2 = 5868)
-  expect(summer.body.checkIn).toBe('2027-07-15');
-  expect(summer.body.checkOut).toBe('2027-07-17');
-  expect(summer.body.guests).toBe(2);
+  expect(summer.body.checkIn).toBe('2027-06-01');
+  expect(summer.body.checkOut).toBe('2027-06-03');
   expect(summer.body.rooms[0]).toMatchObject({
     roomNumber: '101',
-    pricePerNight: 2934,
-    totalPrice: 5868
+    pricePerNight: 2430,
+    totalPrice: 4860
   });
-  expect(summer.body.rooms[0].pricing.seasonLabel).toBe('Yaz zirve sezonu');
+  expect(summer.body.rooms[0].pricing.seasonLabel).toBe('Yaz sezonu');
 
-  // Follow-up turn without a new date keeps the summer dates
+  // Follow-up turn without a new date keeps the resolved summer dates
   const followUp = await agent
     .post('/api/assistant')
     .send({
@@ -186,7 +235,7 @@ it('resolves seasonal phrases like "Yazın" into summer peak dates and pricing a
     })
     .expect(200);
 
-  expect(followUp.body.checkIn).toBe('2027-07-15');
-  expect(followUp.body.checkOut).toBe('2027-07-17');
+  expect(followUp.body.checkIn).toBe('2027-06-01');
+  expect(followUp.body.checkOut).toBe('2027-06-03');
   expect(followUp.body.rooms[0].roomNumber).toBe('201');
 });

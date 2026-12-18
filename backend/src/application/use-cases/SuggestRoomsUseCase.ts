@@ -9,6 +9,7 @@ import {
   AssistantSuggestionDTO,
   SuggestedRoomDTO
 } from '../dto/AssistantSuggestionDTO';
+import { RoomDTO } from '../dto/RoomDTO';
 import {
   classifyTurkishPreference,
   parseTurkishBudget,
@@ -43,6 +44,7 @@ interface ConversationState {
 }
 
 const HISTORY_TTL_MS = 60 * 60 * 1000;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const FALLBACK_REPLIES: Record<AssistantScene, string> = {
   count:
@@ -60,6 +62,19 @@ const FALLBACK_REPLIES: Record<AssistantScene, string> = {
   first:
     'İlk öneriyi tekrar gösterdim; isterseniz Forma aktar düğmesiyle rezervasyon formuna aktarabilirsiniz.'
 };
+
+function parseUtcMidnight(isoDate: string): number {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return Date.UTC(y, m - 1, d);
+}
+
+function formatUtcDate(ms: number): string {
+  const d = new Date(ms);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 
 export class SuggestRoomsUseCase {
   private readonly history = new Map<string, ConversationState>();
@@ -91,29 +106,6 @@ export class SuggestRoomsUseCase {
         : undefined;
 
     const normalized = input.message.toLocaleLowerCase('tr');
-
-    let range = baseRange;
-    const parsedRange = parseTurkishDateRange(
-      normalized,
-      now,
-      baseRange.nights()
-    );
-    if (parsedRange) {
-      try {
-        const candidate = DateRange.create(
-          parsedRange.checkIn,
-          parsedRange.checkOut
-        );
-        if (!candidate.isCheckInInPast(now)) {
-          range = candidate;
-        }
-      } catch {
-        // Keep baseRange if parsed calendar range is invalid (e.g. >30 nights)
-      }
-    } else if (prev) {
-      range = DateRange.create(prev.effectiveCheckIn, prev.effectiveCheckOut);
-    }
-
     const parsedGuests = parseTurkishGuestCount(normalized);
     const guests = parsedGuests ?? prev?.guests ?? 0;
 
@@ -128,74 +120,209 @@ export class SuggestRoomsUseCase {
         : prev?.total ?? false;
 
     const cheaper = /daha (?:ucuz|ekonomik|uygun|hesaplı)/.test(normalized);
-    const first = Boolean(prev?.first) && /ilk öner|ilk oda|ilkini/.test(normalized);
-
-    const rooms = await this.listRooms.execute(range);
-
-    const strippedForRoomNumbers = stripBudgetExpressions(normalized);
-    const roomTokens = new Set(strippedForRoomNumbers.split(/\D+/).filter(Boolean));
-    const currentExplicit = rooms.filter((r) => roomTokens.has(r.roomNumber));
+    const first =
+      Boolean(prev?.first) && /ilk öner|ilk oda|ilkini/.test(normalized);
 
     const prefResult = classifyTurkishPreference(normalized);
-    const hasFreshFilter =
-      cheaper ||
-      first ||
-      currentExplicit.length > 0 ||
-      prefResult.preference !== null ||
-      prefResult.clearPreference ||
-      parsedBudget.budget !== null ||
-      parsedBudget.clearBudget;
-
-    const activeExplicitNumbers =
-      currentExplicit.length > 0
-        ? currentExplicit.map((r) => r.roomNumber)
-        : !hasFreshFilter && prev?.pendingExplicit.length
-          ? prev.pendingExplicit
-          : [];
-
-    const explicitRooms = rooms.filter((r) =>
-      activeExplicitNumbers.includes(r.roomNumber)
+    const strippedForRoomNumbers = stripBudgetExpressions(normalized);
+    const roomTokens = new Set(
+      strippedForRoomNumbers.split(/\D+/).filter(Boolean)
     );
 
-    const preference =
-      cheaper || first || explicitRooms.length > 0 || prefResult.clearPreference
-        ? ''
-        : prefResult.preference ?? prev?.preference ?? '';
+    const parsedTemporal = parseTurkishDateRange(
+      normalized,
+      now,
+      baseRange.nights()
+    );
 
-    const nights = range.nights();
-    const matches: SuggestedRoomDTO[] = rooms
-      .filter((room) => {
-        if (!room.available || guests <= 0 || room.capacity < guests) {
-          return false;
-        }
-        if (room.pricePerNight * (total ? nights : 1) > budget) {
-          return false;
-        }
-        if (first && room.id !== prev?.first) {
-          return false;
-        }
-        if (explicitRooms.length > 0 && !explicitRooms.includes(room)) {
-          return false;
-        }
-        if (cheaper && room.pricePerNight >= (prev?.lastPrice ?? Infinity)) {
-          return false;
-        }
-        if (preference) {
-          const searchable = [room.name, ...room.amenities]
-            .join(' ')
-            .toLocaleLowerCase('tr');
-          if (!searchable.includes(preference)) {
+    const filterRooms = (
+      rooms: RoomDTO[],
+      nights: number,
+      explicitNumbers: string[],
+      preference: string
+    ): SuggestedRoomDTO[] => {
+      const explicitSet = new Set(explicitNumbers);
+      return rooms
+        .filter((room) => {
+          if (!room.available || guests <= 0 || room.capacity < guests) {
             return false;
           }
+          if (room.pricePerNight * (total ? nights : 1) > budget) {
+            return false;
+          }
+          if (first && room.id !== prev?.first) {
+            return false;
+          }
+          if (explicitSet.size > 0 && !explicitSet.has(room.roomNumber)) {
+            return false;
+          }
+          if (cheaper && room.pricePerNight >= (prev?.lastPrice ?? Infinity)) {
+            return false;
+          }
+          if (preference) {
+            const searchable = [room.name, ...room.amenities]
+              .join(' ')
+              .toLocaleLowerCase('tr');
+            if (!searchable.includes(preference)) {
+              return false;
+            }
+          }
+          return true;
+        })
+        .sort((a, b) => a.pricePerNight - b.pricePerNight)
+        .slice(0, 3)
+        .map((room) => ({
+          ...room,
+          totalPrice: room.pricing?.totalPrice ?? room.pricePerNight * nights
+        }));
+    };
+
+    const resolveIntentFilters = (rooms: RoomDTO[]) => {
+      const currentExplicit = rooms
+        .filter((r) => roomTokens.has(r.roomNumber))
+        .map((r) => r.roomNumber);
+
+      const hasFreshFilter =
+        cheaper ||
+        first ||
+        currentExplicit.length > 0 ||
+        prefResult.preference !== null ||
+        prefResult.clearPreference ||
+        parsedBudget.budget !== null ||
+        parsedBudget.clearBudget;
+
+      const activeExplicitNumbers =
+        currentExplicit.length > 0
+          ? currentExplicit
+          : !hasFreshFilter && prev?.pendingExplicit.length
+            ? prev.pendingExplicit
+            : [];
+
+      const preference =
+        cheaper ||
+        first ||
+        activeExplicitNumbers.length > 0 ||
+        prefResult.clearPreference
+          ? ''
+          : prefResult.preference ?? prev?.preference ?? '';
+
+      return { activeExplicitNumbers, preference };
+    };
+
+    let range = baseRange;
+    let matches: SuggestedRoomDTO[] = [];
+    let activeExplicitNumbers: string[] = [];
+    let preference = '';
+
+    if (parsedTemporal?.kind === 'window') {
+      const snapshot = await this.listRooms.loadPricingSnapshot();
+      const windowStartMs = parseUtcMidnight(parsedTemporal.start);
+      const windowEndMs = parseUtcMidnight(parsedTemporal.end);
+      const nights = parsedTemporal.nights;
+      const lastCheckInMs = windowEndMs - nights * MS_PER_DAY;
+
+      // Fallback range if no matching room exists across the entire window
+      const defaultEndMs = Math.min(
+        windowStartMs + nights * MS_PER_DAY,
+        windowEndMs + MS_PER_DAY
+      );
+      let bestRange = DateRange.create(
+        formatUtcDate(windowStartMs),
+        formatUtcDate(Math.max(windowStartMs + MS_PER_DAY, defaultEndMs))
+      );
+      let bestMatches: SuggestedRoomDTO[] = [];
+      let bestPrice = Infinity;
+      let bestExplicit: string[] = [];
+      let bestPreference = '';
+
+      for (
+        let startMs = windowStartMs;
+        startMs <= lastCheckInMs;
+        startMs += MS_PER_DAY
+      ) {
+        const candidateRange = DateRange.create(
+          formatUtcDate(startMs),
+          formatUtcDate(startMs + nights * MS_PER_DAY)
+        );
+        if (candidateRange.isCheckInInPast(now)) continue;
+
+        const candidateRooms = this.listRooms.evaluateForDateRange(
+          snapshot,
+          candidateRange
+        );
+        const filters = resolveIntentFilters(candidateRooms);
+
+        if (guests <= 0) {
+          // Without guest count yet, still pick the cheapest available date in the window
+          const cheapestAvailable = candidateRooms
+            .filter((r) => r.available)
+            .sort((a, b) => a.pricePerNight - b.pricePerNight)[0];
+          const score =
+            cheapestAvailable?.pricing?.totalPrice ??
+            (cheapestAvailable ? cheapestAvailable.pricePerNight * nights : Infinity);
+          if (score < bestPrice) {
+            bestPrice = score;
+            bestRange = candidateRange;
+            bestMatches = [];
+            bestExplicit = filters.activeExplicitNumbers;
+            bestPreference = filters.preference;
+          }
+          continue;
         }
-        return true;
-      })
-      .sort((a, b) => a.pricePerNight - b.pricePerNight)
-      .slice(0, 3)
-      .map((room) => ({
-        ...room,
-        totalPrice: room.pricing?.totalPrice ?? room.pricePerNight * nights
-      }));
+
+        const candidateMatches = filterRooms(
+          candidateRooms,
+          nights,
+          filters.activeExplicitNumbers,
+          filters.preference
+        );
+        if (candidateMatches.length > 0) {
+          const lowestTotal = candidateMatches[0].totalPrice;
+          if (lowestTotal < bestPrice) {
+            bestPrice = lowestTotal;
+            bestRange = candidateRange;
+            bestMatches = candidateMatches;
+            bestExplicit = filters.activeExplicitNumbers;
+            bestPreference = filters.preference;
+          }
+        } else if (bestPrice === Infinity) {
+          bestExplicit = filters.activeExplicitNumbers;
+          bestPreference = filters.preference;
+        }
+      }
+
+      range = bestRange;
+      matches = bestMatches;
+      activeExplicitNumbers = bestExplicit;
+      preference = bestPreference;
+    } else {
+      if (parsedTemporal?.kind === 'exact') {
+        try {
+          const candidate = DateRange.create(
+            parsedTemporal.checkIn,
+            parsedTemporal.checkOut
+          );
+          if (!candidate.isCheckInInPast(now)) {
+            range = candidate;
+          }
+        } catch {
+          // Keep baseRange if parsed calendar range is invalid
+        }
+      } else if (prev) {
+        range = DateRange.create(prev.effectiveCheckIn, prev.effectiveCheckOut);
+      }
+
+      const rooms = await this.listRooms.execute(range);
+      const filters = resolveIntentFilters(rooms);
+      activeExplicitNumbers = filters.activeExplicitNumbers;
+      preference = filters.preference;
+      matches = filterRooms(
+        rooms,
+        range.nights(),
+        activeExplicitNumbers,
+        preference
+      );
+    }
 
     const scene: AssistantScene = !guests
       ? 'count'
@@ -205,7 +332,7 @@ export class SuggestRoomsUseCase {
           ? 'first'
           : cheaper
             ? 'cheaper'
-            : explicitRooms.length > 1
+            : activeExplicitNumbers.length > 1
               ? 'compare'
               : matches.length === 1
                 ? 'offerSingle'

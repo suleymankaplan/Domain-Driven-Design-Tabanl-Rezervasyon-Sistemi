@@ -226,33 +226,97 @@ function parseNights(normalizedQuery: string, fallbackNights: number): number {
   return fallbackNights;
 }
 
-export interface ParsedDateRange {
-  checkIn: string;
-  checkOut: string;
+export type ParsedTemporalIntent =
+  | { kind: 'exact'; checkIn: string; checkOut: string }
+  | { kind: 'window'; start: string; end: string; nights: number };
+
+function endOfUtcMonth(year: number, month: number): Date {
+  return new Date(Date.UTC(year, month, 0));
+}
+
+function nextMonthWindow(
+  todayUtc: Date,
+  month: number,
+  nights: number
+): ParsedTemporalIntent {
+  const year = todayUtc.getUTCFullYear();
+  let start = new Date(Date.UTC(year, month - 1, 1));
+  let end = endOfUtcMonth(year, month);
+
+  if (addUtcDays(todayUtc, nights).getTime() > end.getTime()) {
+    start = new Date(Date.UTC(year + 1, month - 1, 1));
+    end = endOfUtcMonth(year + 1, month);
+  } else if (todayUtc.getTime() > start.getTime()) {
+    start = todayUtc;
+  }
+
+  return {
+    kind: 'window',
+    start: formatUtcDate(start),
+    end: formatUtcDate(end),
+    nights
+  };
+}
+
+function nextSeasonWindow(
+  todayUtc: Date,
+  startMonth: number,
+  endMonth: number,
+  nights: number
+): ParsedTemporalIntent {
+  const year = todayUtc.getUTCFullYear();
+  const wrapsYear = endMonth < startMonth;
+
+  const buildBounds = (baseYear: number) => {
+    const start = new Date(Date.UTC(baseYear, startMonth - 1, 1));
+    const endYear = wrapsYear ? baseYear + 1 : baseYear;
+    const end = endOfUtcMonth(endYear, endMonth);
+    return { start, end };
+  };
+
+  let bounds = buildBounds(year);
+  if (wrapsYear && todayUtc.getUTCMonth() + 1 <= endMonth) {
+    bounds = buildBounds(year - 1);
+  }
+
+  if (addUtcDays(todayUtc, nights).getTime() > bounds.end.getTime()) {
+    bounds = buildBounds(bounds.start.getUTCFullYear() + 1);
+  }
+
+  const effectiveStart =
+    todayUtc.getTime() > bounds.start.getTime() ? todayUtc : bounds.start;
+
+  return {
+    kind: 'window',
+    start: formatUtcDate(effectiveStart),
+    end: formatUtcDate(bounds.end),
+    nights
+  };
 }
 
 /**
- * Extracts a target stay range from Turkish seasonal, monthly, weekend,
- * or explicit date phrases (e.g. "yazın", "temmuzda", "15-18 temmuz",
- * "yılbaşında", "hafta sonu"). Returns null when no temporal intent is stated.
+ * Extracts either an exact stay range (e.g. "15-18 temmuz", "yılbaşında",
+ * "hafta sonu") or a searchable calendar window (e.g. "temmuz ayı", "yazın",
+ * "baharda", "kışın") from Turkish text.
  */
 export function parseTurkishDateRange(
   normalizedQuery: string,
   now: Date,
   fallbackNights: number
-): ParsedDateRange | null {
+): ParsedTemporalIntent | null {
   const todayUtc = startOfUtcDay(now);
   const nights = parseNights(normalizedQuery, Math.max(1, fallbackNights));
 
   // 1. Explicit ISO dates (e.g. "2027-07-15 2027-07-18" or "2027-07-15")
   const isoDates = normalizedQuery.match(/\b\d{4}-\d{2}-\d{2}\b/g);
   if (isoDates && isoDates.length >= 2) {
-    return { checkIn: isoDates[0], checkOut: isoDates[1] };
+    return { kind: 'exact', checkIn: isoDates[0], checkOut: isoDates[1] };
   }
   if (isoDates && isoDates.length === 1) {
     const [y, m, d] = isoDates[0].split('-').map(Number);
     const start = new Date(Date.UTC(y, m - 1, d));
     return {
+      kind: 'exact',
       checkIn: isoDates[0],
       checkOut: formatUtcDate(addUtcDays(start, nights))
     };
@@ -273,7 +337,11 @@ export function parseTurkishDateRange(
         const end = new Date(
           Date.UTC(start.getUTCFullYear(), monthNum - 1, endDay)
         );
-        return { checkIn: formatUtcDate(start), checkOut: formatUtcDate(end) };
+        return {
+          kind: 'exact',
+          checkIn: formatUtcDate(start),
+          checkOut: formatUtcDate(end)
+        };
       }
     }
 
@@ -284,6 +352,7 @@ export function parseTurkishDateRange(
       if (day >= 1 && day <= 31) {
         const start = nextOccurrenceOfMonthDay(todayUtc, monthNum, day);
         return {
+          kind: 'exact',
           checkIn: formatUtcDate(start),
           checkOut: formatUtcDate(addUtcDays(start, nights))
         };
@@ -295,55 +364,35 @@ export function parseTurkishDateRange(
   if (/yılbaş|yeni\s*yıl/.test(normalizedQuery)) {
     const start = nextOccurrenceOfMonthDay(todayUtc, 12, 30);
     return {
+      kind: 'exact',
       checkIn: formatUtcDate(start),
       checkOut: formatUtcDate(addUtcDays(start, nights))
     };
   }
 
-  // 4. Month name without specific day (e.g. "temmuzda", "haziranda", "ağustos")
+  // 4. Month name without specific day (e.g. "temmuz ayı için", "temmuzda") -> full month window
   for (const [monthName, monthNum] of TURKISH_MONTHS) {
     const monthRegex = new RegExp(`(?:^|[^\\p{L}])${monthName}`, 'iu');
     if (monthRegex.test(normalizedQuery)) {
-      const start = nextOccurrenceOfMonthDay(todayUtc, monthNum, 15);
-      return {
-        checkIn: formatUtcDate(start),
-        checkOut: formatUtcDate(addUtcDays(start, nights))
-      };
+      return nextMonthWindow(todayUtc, monthNum, nights);
     }
   }
 
-  // 5. Seasonal phrases ("yazın", "ilkbahar/baharda", "sonbaharda", "kışın")
+  // 5. Seasonal phrases -> full seasonal window
   if (/(?:^|[^\p{L}])yaz(?:ın|a|da|\s+(?:ay|tatil|dönem|sezon))/iu.test(normalizedQuery)) {
-    // Peak summer mid-July (July 15)
-    const start = nextOccurrenceOfMonthDay(todayUtc, 7, 15);
-    return {
-      checkIn: formatUtcDate(start),
-      checkOut: formatUtcDate(addUtcDays(start, nights))
-    };
+    return nextSeasonWindow(todayUtc, 6, 8, nights);
   }
 
   if (/(?:^|[^\p{L}])(?:ilk)?bahar/iu.test(normalizedQuery)) {
-    const start = nextOccurrenceOfMonthDay(todayUtc, 5, 15);
-    return {
-      checkIn: formatUtcDate(start),
-      checkOut: formatUtcDate(addUtcDays(start, nights))
-    };
+    return nextSeasonWindow(todayUtc, 4, 5, nights);
   }
 
   if (/(?:^|[^\p{L}])(?:sonbahar|güz)/iu.test(normalizedQuery)) {
-    const start = nextOccurrenceOfMonthDay(todayUtc, 10, 15);
-    return {
-      checkIn: formatUtcDate(start),
-      checkOut: formatUtcDate(addUtcDays(start, nights))
-    };
+    return nextSeasonWindow(todayUtc, 9, 11, nights);
   }
 
   if (/(?:^|[^\p{L}])kış(?:ın|a|ta|\s+(?:ay|tatil|dönem|sezon))/iu.test(normalizedQuery)) {
-    const start = nextOccurrenceOfMonthDay(todayUtc, 1, 15);
-    return {
-      checkIn: formatUtcDate(start),
-      checkOut: formatUtcDate(addUtcDays(start, nights))
-    };
+    return nextSeasonWindow(todayUtc, 12, 2, nights);
   }
 
   // 6. Weekend ("hafta sonu")
@@ -353,6 +402,7 @@ export function parseTurkishDateRange(
     if (daysUntilFriday === 0) daysUntilFriday = 7;
     const friday = addUtcDays(todayUtc, daysUntilFriday);
     return {
+      kind: 'exact',
       checkIn: formatUtcDate(friday),
       checkOut: formatUtcDate(addUtcDays(friday, Math.max(2, nights)))
     };
