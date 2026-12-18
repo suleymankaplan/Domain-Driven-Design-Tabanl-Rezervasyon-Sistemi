@@ -12,6 +12,7 @@ import {
 import {
   classifyTurkishPreference,
   parseTurkishBudget,
+  parseTurkishDateRange,
   parseTurkishGuestCount,
   stripBudgetExpressions
 } from '../services/TurkishPreferenceClassifier';
@@ -28,7 +29,9 @@ export interface SuggestRoomsInput {
 
 interface ConversationState {
   token: string;
-  dates: string;
+  inputDates: string;
+  effectiveCheckIn: string;
+  effectiveCheckOut: string;
   guests: number;
   budget: number;
   total: boolean;
@@ -68,25 +71,49 @@ export class SuggestRoomsUseCase {
   ) {}
 
   public async execute(input: SuggestRoomsInput): Promise<AssistantSuggestionDTO> {
-    const range = DateRange.create(input.checkIn, input.checkOut);
-    if (range.isCheckInInPast(this.clock.now())) {
+    const now = this.clock.now();
+    const baseRange = DateRange.create(input.checkIn, input.checkOut);
+    if (baseRange.isCheckInInPast(now)) {
       throw new PastDateNotAllowedError(input.checkIn);
     }
 
-    const nowMs = this.clock.now().getTime();
+    const nowMs = now.getTime();
     this.pruneExpiredHistory(nowMs);
 
     const saved = this.history.get(input.userId);
-    const dates = `${input.checkIn}/${input.checkOut}`;
+    const inputDates = `${input.checkIn}/${input.checkOut}`;
     const prev =
       !input.reset &&
       saved &&
       saved.token === input.sessionToken &&
-      saved.dates === dates
+      saved.inputDates === inputDates
         ? saved
         : undefined;
 
     const normalized = input.message.toLocaleLowerCase('tr');
+
+    let range = baseRange;
+    const parsedRange = parseTurkishDateRange(
+      normalized,
+      now,
+      baseRange.nights()
+    );
+    if (parsedRange) {
+      try {
+        const candidate = DateRange.create(
+          parsedRange.checkIn,
+          parsedRange.checkOut
+        );
+        if (!candidate.isCheckInInPast(now)) {
+          range = candidate;
+        }
+      } catch {
+        // Keep baseRange if parsed calendar range is invalid (e.g. >30 nights)
+      }
+    } else if (prev) {
+      range = DateRange.create(prev.effectiveCheckIn, prev.effectiveCheckOut);
+    }
+
     const parsedGuests = parseTurkishGuestCount(normalized);
     const guests = parsedGuests ?? prev?.guests ?? 0;
 
@@ -201,7 +228,9 @@ export class SuggestRoomsUseCase {
 
     this.history.set(input.userId, {
       token: input.sessionToken,
-      dates,
+      inputDates,
+      effectiveCheckIn: range.checkIn,
+      effectiveCheckOut: range.checkOut,
       guests,
       budget,
       total,
@@ -214,8 +243,8 @@ export class SuggestRoomsUseCase {
 
     return {
       guests,
-      checkIn: input.checkIn,
-      checkOut: input.checkOut,
+      checkIn: range.checkIn,
+      checkOut: range.checkOut,
       rooms: matches,
       reply,
       fallback

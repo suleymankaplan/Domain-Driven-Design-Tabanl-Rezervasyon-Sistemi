@@ -130,3 +130,63 @@ it('preserves matched rooms with a deterministic Turkish fallback when Gemini fa
   });
   expect(res.body.reply).toContain('Forma aktar');
 });
+
+it('resolves seasonal phrases like "Yazın" into summer peak dates and pricing and keeps date context across turns', async () => {
+  vi.stubEnv('GEMINI_API_KEY', 'test-key');
+  const password = 'only-for-test-fixture';
+  const fixedClock = { now: () => new Date('2026-12-18T12:00:00.000Z') };
+  const app = createApp(createInMemoryContainer({ clock: fixedClock }), {
+    misafir1: password
+  });
+  const login = await request(app)
+    .post('/api/login')
+    .send({ user: 'misafir1', password })
+    .expect(200);
+  const agent = request
+    .agent(app)
+    .set('Authorization', 'Bearer ' + login.body.token);
+
+  vi.stubGlobal('fetch', async () =>
+    Response.json({
+      candidates: [
+        { content: { parts: [{ text: 'Önerilen kartları inceleyebilirsiniz.' }] } }
+      ]
+    })
+  );
+
+  const summer = await agent
+    .post('/api/assistant')
+    .send({
+      message: 'Yazın 2 kişilik en ucuz odaları listele',
+      checkIn: '2026-12-20',
+      checkOut: '2026-12-22',
+      reset: true
+    })
+    .expect(200);
+
+  // "Yazın" resolves to mid-July 2027 (Thu+Fri: +65% peak summer, +8% weekend, -10% early-bird -> +63% -> 2934 * 2 = 5868)
+  expect(summer.body.checkIn).toBe('2027-07-15');
+  expect(summer.body.checkOut).toBe('2027-07-17');
+  expect(summer.body.guests).toBe(2);
+  expect(summer.body.rooms[0]).toMatchObject({
+    roomNumber: '101',
+    pricePerNight: 2934,
+    totalPrice: 5868
+  });
+  expect(summer.body.rooms[0].pricing.seasonLabel).toBe('Yaz zirve sezonu');
+
+  // Follow-up turn without a new date keeps the summer dates
+  const followUp = await agent
+    .post('/api/assistant')
+    .send({
+      message: 'deniz manzaralı olsun',
+      checkIn: '2026-12-20',
+      checkOut: '2026-12-22',
+      reset: false
+    })
+    .expect(200);
+
+  expect(followUp.body.checkIn).toBe('2027-07-15');
+  expect(followUp.body.checkOut).toBe('2027-07-17');
+  expect(followUp.body.rooms[0].roomNumber).toBe('201');
+});

@@ -168,3 +168,195 @@ export function parseTurkishGuestCount(normalizedQuery: string): number | null {
 
   return null;
 }
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+const TURKISH_MONTHS: ReadonlyArray<readonly [string, number]> = [
+  ['ocak', 1],
+  ['şubat', 2],
+  ['mart', 3],
+  ['nisan', 4],
+  ['mayıs', 5],
+  ['haziran', 6],
+  ['temmuz', 7],
+  ['ağustos', 8],
+  ['eylül', 9],
+  ['ekim', 10],
+  ['kasım', 11],
+  ['aralık', 12]
+];
+
+function formatUtcDate(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function addUtcDays(date: Date, days: number): Date {
+  return new Date(date.getTime() + days * MS_PER_DAY);
+}
+
+function startOfUtcDay(date: Date): Date {
+  return new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
+  );
+}
+
+function nextOccurrenceOfMonthDay(
+  todayUtc: Date,
+  month: number,
+  day: number
+): Date {
+  const year = todayUtc.getUTCFullYear();
+  const candidate = new Date(Date.UTC(year, month - 1, day));
+  if (candidate.getTime() >= todayUtc.getTime()) {
+    return candidate;
+  }
+  return new Date(Date.UTC(year + 1, month - 1, day));
+}
+
+function parseNights(normalizedQuery: string, fallbackNights: number): number {
+  const match = normalizedQuery.match(/(\d+)\s*(?:gece|gün)/);
+  if (!match) return fallbackNights;
+  const parsed = Number(match[1]);
+  if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 30) {
+    return parsed;
+  }
+  return fallbackNights;
+}
+
+export interface ParsedDateRange {
+  checkIn: string;
+  checkOut: string;
+}
+
+/**
+ * Extracts a target stay range from Turkish seasonal, monthly, weekend,
+ * or explicit date phrases (e.g. "yazın", "temmuzda", "15-18 temmuz",
+ * "yılbaşında", "hafta sonu"). Returns null when no temporal intent is stated.
+ */
+export function parseTurkishDateRange(
+  normalizedQuery: string,
+  now: Date,
+  fallbackNights: number
+): ParsedDateRange | null {
+  const todayUtc = startOfUtcDay(now);
+  const nights = parseNights(normalizedQuery, Math.max(1, fallbackNights));
+
+  // 1. Explicit ISO dates (e.g. "2027-07-15 2027-07-18" or "2027-07-15")
+  const isoDates = normalizedQuery.match(/\b\d{4}-\d{2}-\d{2}\b/g);
+  if (isoDates && isoDates.length >= 2) {
+    return { checkIn: isoDates[0], checkOut: isoDates[1] };
+  }
+  if (isoDates && isoDates.length === 1) {
+    const [y, m, d] = isoDates[0].split('-').map(Number);
+    const start = new Date(Date.UTC(y, m - 1, d));
+    return {
+      checkIn: isoDates[0],
+      checkOut: formatUtcDate(addUtcDays(start, nights))
+    };
+  }
+
+  // 2. Explicit day range with month name (e.g. "15-18 temmuz", "15 ile 18 ağustos")
+  for (const [monthName, monthNum] of TURKISH_MONTHS) {
+    const rangeRegex = new RegExp(
+      `(\\d{1,2})\\s*(?:-|–|ile)\\s*(\\d{1,2})\\s*${monthName}`,
+      'i'
+    );
+    const rangeMatch = normalizedQuery.match(rangeRegex);
+    if (rangeMatch) {
+      const startDay = Number(rangeMatch[1]);
+      const endDay = Number(rangeMatch[2]);
+      if (startDay >= 1 && startDay <= 31 && endDay > startDay && endDay <= 31) {
+        const start = nextOccurrenceOfMonthDay(todayUtc, monthNum, startDay);
+        const end = new Date(
+          Date.UTC(start.getUTCFullYear(), monthNum - 1, endDay)
+        );
+        return { checkIn: formatUtcDate(start), checkOut: formatUtcDate(end) };
+      }
+    }
+
+    const singleDayRegex = new RegExp(`(\\d{1,2})\\s*${monthName}`, 'i');
+    const singleMatch = normalizedQuery.match(singleDayRegex);
+    if (singleMatch) {
+      const day = Number(singleMatch[1]);
+      if (day >= 1 && day <= 31) {
+        const start = nextOccurrenceOfMonthDay(todayUtc, monthNum, day);
+        return {
+          checkIn: formatUtcDate(start),
+          checkOut: formatUtcDate(addUtcDays(start, nights))
+        };
+      }
+    }
+  }
+
+  // 3. New Year holiday ("yılbaşı", "yılbaşında", "yeni yıl")
+  if (/yılbaş|yeni\s*yıl/.test(normalizedQuery)) {
+    const start = nextOccurrenceOfMonthDay(todayUtc, 12, 30);
+    return {
+      checkIn: formatUtcDate(start),
+      checkOut: formatUtcDate(addUtcDays(start, nights))
+    };
+  }
+
+  // 4. Month name without specific day (e.g. "temmuzda", "haziranda", "ağustos")
+  for (const [monthName, monthNum] of TURKISH_MONTHS) {
+    const monthRegex = new RegExp(`(?:^|[^\\p{L}])${monthName}`, 'iu');
+    if (monthRegex.test(normalizedQuery)) {
+      const start = nextOccurrenceOfMonthDay(todayUtc, monthNum, 15);
+      return {
+        checkIn: formatUtcDate(start),
+        checkOut: formatUtcDate(addUtcDays(start, nights))
+      };
+    }
+  }
+
+  // 5. Seasonal phrases ("yazın", "ilkbahar/baharda", "sonbaharda", "kışın")
+  if (/(?:^|[^\p{L}])yaz(?:ın|a|da|\s+(?:ay|tatil|dönem|sezon))/iu.test(normalizedQuery)) {
+    // Peak summer mid-July (July 15)
+    const start = nextOccurrenceOfMonthDay(todayUtc, 7, 15);
+    return {
+      checkIn: formatUtcDate(start),
+      checkOut: formatUtcDate(addUtcDays(start, nights))
+    };
+  }
+
+  if (/(?:^|[^\p{L}])(?:ilk)?bahar/iu.test(normalizedQuery)) {
+    const start = nextOccurrenceOfMonthDay(todayUtc, 5, 15);
+    return {
+      checkIn: formatUtcDate(start),
+      checkOut: formatUtcDate(addUtcDays(start, nights))
+    };
+  }
+
+  if (/(?:^|[^\p{L}])(?:sonbahar|güz)/iu.test(normalizedQuery)) {
+    const start = nextOccurrenceOfMonthDay(todayUtc, 10, 15);
+    return {
+      checkIn: formatUtcDate(start),
+      checkOut: formatUtcDate(addUtcDays(start, nights))
+    };
+  }
+
+  if (/(?:^|[^\p{L}])kış(?:ın|a|ta|\s+(?:ay|tatil|dönem|sezon))/iu.test(normalizedQuery)) {
+    const start = nextOccurrenceOfMonthDay(todayUtc, 1, 15);
+    return {
+      checkIn: formatUtcDate(start),
+      checkOut: formatUtcDate(addUtcDays(start, nights))
+    };
+  }
+
+  // 6. Weekend ("hafta sonu")
+  if (/hafta\s*sonu/.test(normalizedQuery)) {
+    const dayOfWeek = todayUtc.getUTCDay(); // 0=Sun..5=Fri..6=Sat
+    let daysUntilFriday = (5 - dayOfWeek + 7) % 7;
+    if (daysUntilFriday === 0) daysUntilFriday = 7;
+    const friday = addUtcDays(todayUtc, daysUntilFriday);
+    return {
+      checkIn: formatUtcDate(friday),
+      checkOut: formatUtcDate(addUtcDays(friday, Math.max(2, nights)))
+    };
+  }
+
+  return null;
+}
